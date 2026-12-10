@@ -1,0 +1,90 @@
+modules:
+  rovo:agent:
+    - key: readylens-agent
+      name: ReadyLens
+      description: Checks whether a Jira release (fix version) is really ready to
+        ship, and explains the risks.
+      prompt: resource:agent-prompt;agent-prompt.md
+      conversationStarters:
+        - Is release v2.4 in project READY ready to ship?
+        - List the issues in release v2.4 of project READY
+      actions:
+        - get-release-issues
+        - get-dev-context
+        - compute-confidence
+  action:
+    - key: get-release-issues
+      name: Get release issues
+      function: get-release-issues-fn
+      actionVerb: GET
+      description: |
+        Lists every Jira issue in a release (fix version): key, summary, status, type, priority,
+        assignee, updated and link. Use it to list issues or find assignees, not to judge readiness.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: The Jira project key, for example READY
+        versionName:
+          title: Fix version name
+          type: string
+          required: true
+          description: The release (fix version) name, for example v2.4
+    - key: get-dev-context
+      name: Get development context
+      function: get-dev-context-fn
+      actionVerb: GET
+      description: |
+        Lists the pull requests, approvals and latest build status linked to each issue in a Jira release
+        (fix version). Use it for questions about PRs or builds, not to judge readiness.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: The Jira project key, for example READY
+        versionName:
+          title: Fix version name
+          type: string
+          required: true
+          description: The release (fix version) name, for example v2.4
+    - key: compute-confidence
+      name: Compute release confidence
+      function: compute-confidence-fn
+      actionVerb: GET
+      description: |
+        Runs fixed risk checks on a Jira release (fix version). Returns score, verdict, gates, ranked
+        findings and checks not evaluated. Always use before answering about readiness, risk, score or verdict.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: The Jira project key, for example READY
+        versionName:
+          title: Fix version name
+          type: string
+          required: true
+          description: The release (fix version) name, for example v2.4
+  function:
+    - key: get-release-issues-fn
+      handler: index.getReleaseIssues
+    - key: get-dev-context-fn
+      handler: index.getDevContext
+    - key: compute-confidence-fn
+      handler: index.computeConfidence
+resources:
+  - key: agent-prompt
+    path: resources/prompts
+app:
+  runtime:
+    name: nodejs22.x
+  id: ari:cloud:ecosystem::app/ef48e616-a8d1-4cf2-83b6-c42f0cfd1be2
+permissions:
+  scopes:
+    - read:jira-work
+    - read:graph:issue:jira
+    - read:graph:pull-request:external
+    - read:graph:commit:external
+    - read:graph:build:external
