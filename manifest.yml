@@ -24,6 +24,13 @@ modules:
           - compute-confidence
           - get-release-issues
           - get-dev-context
+  jira:projectPage:
+    - key: readylens-project-page
+      resource: project-page
+      resolver:
+        function: page-resolver-fn
+      render: native
+      title: ReadyLens
   action:
     - key: get-release-issues
       name: Get release issues
@@ -86,9 +93,13 @@ modules:
       handler: index.getDevContext
     - key: compute-confidence-fn
       handler: index.computeConfidence
+    - key: page-resolver-fn
+      handler: resolver.handler
 resources:
   - key: agent-prompt
     path: resources/prompts
+  - key: project-page
+    path: src/frontend/index.tsx
 app:
   rovo:
     tag: readylns
@@ -107,3 +118,6 @@ permissions:
     - read:graph:pull-request:external
     - read:graph:commit:external
     - read:graph:build:external
+    - read:space:confluence
+    - read:page:confluence
+    - write:page:confluence

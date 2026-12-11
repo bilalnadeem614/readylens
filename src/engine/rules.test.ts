@@ -152,8 +152,8 @@ describe('one line per check that was not evaluated', () => {
       dev: Object.fromEntries(keys.map((k) => [k, dev({ pullRequests: [], prDetailsKnown: false, hasOpenPr: false })])),
     });
     expect(r.notEvaluated).toEqual([{
-      id: 'merged-no-approvals', title: 'PR merged without approval', reason: 'not available from Teamwork Graph for this user',
-      summary: 'PR approvals: not available from Teamwork Graph for this user (10 issues with PRs)', issueKeys: keys,
+      id: 'merged-no-approvals', title: 'PR merged without approval', reason: 'not available from Teamwork Graph',
+      summary: 'PR approvals: not available from Teamwork Graph (10 issues with PRs)', issueKeys: keys,
     }]);
   });
 
@@ -191,9 +191,9 @@ describe('who to chase', () => {
       hasReleaseDocs: false,
     });
     expect(r.chase).toEqual([
-      { assignee: sam, issueKeys: ['READY-1', 'READY-3'], points: 40 },
-      { assignee: alex, issueKeys: ['READY-2'], points: 20 },
-      { assignee: null, issueKeys: ['READY-4'], points: 20 },
+      { assignee: sam, issueKeys: ['READY-1', 'READY-3'], points: 40, line: '[Sam Lee](https://x/jira/people/acc-sam): READY-1, READY-3' },
+      { assignee: alex, issueKeys: ['READY-2'], points: 20, line: '[Alex Kim](https://x/jira/people/acc-alex): READY-2' },
+      { assignee: null, issueKeys: ['READY-4'], points: 20, line: 'Unassigned: READY-4 (needs an owner)' },
     ]);
     expect(new Set(r.chase.map((c) => c.assignee?.link)).size).toBe(3);
   });
@@ -201,7 +201,7 @@ describe('who to chase', () => {
   it('lists an issue once, however many findings it has', () => {
     const r = run({ issues: [open({ type: 'Bug', priority: 'Critical', assignee: sam })], version: releaseOn('2026-12-11') });
     expect(r.findings).toHaveLength(2);
-    expect(r.chase).toEqual([{ assignee: sam, issueKeys: ['READY-1'], points: 28 }]);
+    expect(r.chase).toMatchObject([{ assignee: sam, issueKeys: ['READY-1'], points: 28 }]);
   });
 });
 
@@ -318,6 +318,8 @@ describe('whole releases', () => {
       [null, 'low', 3, 'No release notes or docs page linked to v2.4'],
     ]);
     expect(r.risks[0]).toMatchObject({ link: 'https://x/browse/READY-1', prs: [{ number: '10', url: 'https://x/pull/10' }] });
+    expect(r.risks[0].line).toBe('[READY-19](https://x/browse/READY-1): Critical bug, still In Progress; build failing on PR #10; release date is in 2 days · [PR #10](https://x/pull/10)');
+    expect(r.risks.at(-1)?.line).toBe('Release: No release notes or docs page linked to v2.4'); // the fixture version has no link
     expect(r.risks.at(-1)).toMatchObject({ link: '', prs: [] }); // the version's own link
     for (const risk of r.risks) expect(risk.text).not.toMatch(/\b(\w+) \1\b|PR #(\d+).*PR #\2/i);
   });

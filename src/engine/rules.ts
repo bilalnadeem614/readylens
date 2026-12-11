@@ -195,7 +195,7 @@ function devGaps(issue: ReleaseIssue, dev: DevContext | undefined): [RuleId, str
   if (dev.latestBuild === 'pending') gaps.push(['failing-build', 'latest build still running']);
   if (dev.latestBuild === 'unknown') gaps.push(['failing-build', 'no build result in Jira or Teamwork Graph']);
   if (!dev.prDetailsKnown || prs.some((p) => p.state === 'unknown' || (p.state === 'merged' && p.approvals === null))) {
-    gaps.push(['merged-no-approvals', 'not available from Teamwork Graph for this user']);
+    gaps.push(['merged-no-approvals', 'not available from Teamwork Graph']);
   }
   if (!dev.prDetailsKnown || prs.some((p) => p.state !== 'declined' && p.filesChanged === null)) {
     gaps.push(['large-pr', 'file counts not available']);
@@ -216,6 +216,8 @@ function checkGates(issues: ReleaseIssue[]): Gate[] {
 }
 
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+/** A Markdown link. Brackets in the text would end it early, so they are dropped. Links come only from the data. */
+export const mdLink = (text: string, url: string) => (url ? `[${text.replace(/[[\]]/g, '')}](${url})` : text);
 const VERSION = 'version'; // Group key for findings about the version itself.
 const groupKey = (f: Finding) => f.issueKey ?? VERSION;
 const points = (findings: Finding[]) => findings.reduce((n, f) => n + f.deduction, 0);
@@ -237,17 +239,20 @@ function toRisks(findings: Finding[], issues: ReleaseIssue[]): Risk[] {
   const byKey = new Map(issues.map((i) => [i.key, i]));
   const risks = [...byGroup(findings)].map(([key, group]): Risk => {
     const issue = byKey.get(key);
+    const text = capitalize(riskText(group));
+    const link = issue?.link ?? group[0].link;
     const severity = group.reduce((s, f) => (SEVERITY_ORDER[f.severity] < SEVERITY_ORDER[s] ? f.severity : s), group[0].severity);
     const prs = new Map<string, { number: string | null; url: string }>();
     for (const f of group) if (f.pr?.url) prs.set(f.pr.url, { number: f.pr.number, url: f.pr.url });
     return {
       issueKey: issue?.key ?? null,
-      link: issue?.link ?? group[0].link,
+      link,
       severity,
       points: points(group),
-      text: capitalize(riskText(group)),
+      text,
       prs: [...prs.values()],
       assignee: issue?.assignee ?? null,
+      line: [`${mdLink(issue?.key ?? 'Release', link)}: ${text}`, ...[...prs.values()].map((p) => mdLink(p.number ? `PR #${p.number}` : 'PR', p.url))].join(' · '),
     };
   });
   return risks.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] || b.points - a.points);
@@ -313,10 +318,14 @@ function whoToChase(risks: Risk[]): Chase[] {
   for (const risk of risks) {
     if (!risk.issueKey) continue;
     const id = risk.assignee?.accountId ?? '';
-    const group = groups.get(id) ?? { assignee: risk.assignee, issueKeys: [], points: 0 };
+    const group = groups.get(id) ?? { assignee: risk.assignee, issueKeys: [], points: 0, line: '' };
     group.issueKeys.push(risk.issueKey);
     group.points += risk.points;
     groups.set(id, group);
+  }
+  for (const c of groups.values()) {
+    const keys = c.issueKeys.join(', ');
+    c.line = c.assignee ? `${mdLink(c.assignee.name, c.assignee.link)}: ${keys}` : `Unassigned: ${keys} (needs an owner)`;
   }
   return [...groups.values()].sort((a, b) => b.points - a.points || b.issueKeys.length - a.issueKeys.length);
 }

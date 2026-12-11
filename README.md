@@ -21,6 +21,10 @@ src/engine/                      Pure rule engine (no Forge imports), unit teste
   stay comparable instead of all scoring 0. Both formulas give 50 at the switch, so verdicts are unaffected.
 - Go is 80 or more, Caution 50 to 79, No-go below 50. An open Blocker, Critical or Highest bug forces No-go whatever the score.
 
+## Project page
+
+Each Jira project gets a **ReadyLens** tab (`jira:projectPage`, UI Kit). Pick an unreleased version to see the verdict, gates, risks, the path to Go, who to chase and the checks that were skipped. **Ask ReadyLens** opens the agent in Rovo. **Publish report** writes the readiness report and draft release notes to a Confluence space you choose, as `Release readiness: <version>: <YYYY-MM-DD>`. Publishing again on the same day adds a new version of that page. The page uses the same engine as the agent (`src/resolver.ts`).
+
 ## Prerequisites
 - Node.js `^22.23.4`, `^24.22.1` or `>=26.12.1` (required by Forge CLI 16)
 - Forge CLI: `npm install -g @forge/cli`

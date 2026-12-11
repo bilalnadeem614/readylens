@@ -89,8 +89,8 @@ it("links every assignee to their own account, not the caller's", async () => {
   ] } };
   const r = await computeConfidence(input, context); // context.principal is user-1
   expect('chase' in r && r.chase).toEqual([
-    { assignee: { name: 'Sam Lee', accountId: '712020:sam', link: 'https://x/jira/people/712020%3Asam' }, issueKeys: ['READY-1'], points: 20 },
-    { assignee: { name: 'Alex Kim', accountId: '712020:alex', link: 'https://x/jira/people/712020%3Aalex' }, issueKeys: ['READY-2'], points: 20 },
+    { assignee: { name: 'Sam Lee', accountId: '712020:sam', link: 'https://x/jira/people/712020%3Asam' }, issueKeys: ['READY-1'], points: 20, line: '[Sam Lee](https://x/jira/people/712020%3Asam): READY-1' },
+    { assignee: { name: 'Alex Kim', accountId: '712020:alex', link: 'https://x/jira/people/712020%3Aalex' }, issueKeys: ['READY-2'], points: 20, line: '[Alex Kim](https://x/jira/people/712020%3Aalex): READY-2' },
   ]);
   expect(JSON.stringify(r)).not.toContain('user-1');
 });

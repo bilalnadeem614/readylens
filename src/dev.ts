@@ -62,7 +62,7 @@ const MAX_ATTEMPTS = 3;
 const BUDGET_MS = 12_000;
 const CACHE_MS = 60_000;
 const CACHE_MAX = 500;
-const TRANSIENT = /rate.?limit|throttl|not permitted to query this organization|\b(429|502|503|504)\b/i;
+const TRANSIENT = /rate.?limit|throttl|temporarily unavailable|not permitted to query this organization|\b(429|502|503|504)\b/i;
 
 // Lives as long as the warm Forge container. Keyed by user, because results are permission-filtered.
 const cache = new Map<string, { at: number; data: GraphData }>();

@@ -1,9 +1,11 @@
-import type { ReleaseIssue } from './types';
+import type { DevContext, ReleaseIssue } from './types';
 
 export interface NoteItem {
   key: string;
   summary: string;
   link: string;
+  /** For Done work whose code isn't shipped yet, for example "⚠️ PR #4 not merged". */
+  warnings: string[];
 }
 
 export interface ReleaseNotesDraft {
@@ -11,19 +13,34 @@ export interface ReleaseNotesDraft {
   fixes: NoteItem[];
   improvements: NoteItem[];
   /** Unfinished work, left out of the notes. */
-  notIncluded: (NoteItem & { status: string })[];
+  notIncluded: (Omit<NoteItem, 'warnings'> & { status: string })[];
 }
 
 const FEATURE_TYPES = ['story', 'feature', 'new feature', 'epic'];
 
-/** Done issues grouped by type: bugs are fixes, stories and features are features, everything else improvements. */
-export function draftReleaseNotes(issues: ReleaseIssue[]): ReleaseNotesDraft {
+function warningsFor(dev: DevContext | undefined): string[] {
+  if (!dev) return [];
+  const open = dev.pullRequests.filter((p) => p.state === 'open' || p.state === 'draft');
+  const warnings = open.map((p) => (p.number ? `⚠️ PR #${p.number} not merged` : '⚠️ PR not merged'));
+  if (!open.length && dev.hasOpenPr) warnings.push('⚠️ PR not merged');
+  if (dev.latestBuild === 'failed') warnings.push('⚠️ build failing');
+  return warnings;
+}
+
+/**
+ * Done issues grouped by type: bugs are fixes, stories and features are features, everything else improvements.
+ * Done work whose PR is still open or whose build fails gets a warning.
+ */
+export function draftReleaseNotes(issues: ReleaseIssue[], dev: Record<string, DevContext> = {}): ReleaseNotesDraft {
   const notes: ReleaseNotesDraft = { features: [], fixes: [], improvements: [], notIncluded: [] };
   for (const { key, summary, link, type, status, statusCategory } of issues) {
-    const item = { key, summary, link };
+    if (statusCategory !== 'Done') {
+      notes.notIncluded.push({ key, summary, link, status });
+      continue;
+    }
+    const item = { key, summary, link, warnings: warningsFor(dev[key]) };
     const kind = type.trim().toLowerCase();
-    if (statusCategory !== 'Done') notes.notIncluded.push({ ...item, status });
-    else if (kind === 'bug') notes.fixes.push(item);
+    if (kind === 'bug') notes.fixes.push(item);
     else if (FEATURE_TYPES.includes(kind)) notes.features.push(item);
     else notes.improvements.push(item);
   }

@@ -1,0 +1,317 @@
+import { invoke, rovo } from '@forge/bridge';
+import ForgeReconciler, {
+  Box,
+  Button,
+  DynamicTable,
+  EmptyState,
+  Heading,
+  Inline,
+  Link,
+  List,
+  ListItem,
+  LoadingButton,
+  Lozenge,
+  ProgressBar,
+  SectionMessage,
+  Select,
+  Spinner,
+  Stack,
+  Text,
+  User,
+  xcss,
+} from '@forge/react';
+import React, { useEffect, useState } from 'react';
+import type { ReleaseNotesDraft } from '../engine/notes';
+import type { ConfidenceResult, ReleaseVersion, Severity, Verdict } from '../engine/types';
+
+type Failure = { error: { code: string; message: string } };
+type Versions = { projectKey: string; versions: { name: string; releaseDate: string | null }[]; defaultVersion: string | null };
+type Readiness = {
+  projectKey: string;
+  version: ReleaseVersion;
+  issueCount: number;
+  summaries: Record<string, string>;
+  teamworkGraphIssues: number;
+  result: ConfidenceResult;
+  notes: ReleaseNotesDraft;
+};
+type Space = { id: string; key: string; name: string };
+type Published = { title: string; url: string | null; created: boolean };
+type Option = { label: string; value: string };
+
+const AGENT = { type: 'forge', agentKey: 'readylens-agent', agentName: 'ReadyLens' } as const;
+const EMOJI: Record<Verdict, string> = { Go: '🟢', Caution: '🟡', 'No-go': '🔴' };
+const SEVERITY: Record<Severity, 'danger' | 'warning' | 'neutral'> = { high: 'danger', medium: 'warning', low: 'neutral' };
+const card = xcss({ padding: 'space.200', borderColor: 'color.border', borderWidth: 'border.width', borderStyle: 'solid', borderRadius: 'border.radius' });
+
+/** Calls a resolver. Expected failures come back as { error }, anything else is thrown and shown the same way. */
+async function call<T>(name: string, payload?: Record<string, string>): Promise<T | Failure> {
+  try {
+    return (await invoke(name, payload)) as T | Failure;
+  } catch (e) {
+    return { error: { code: 'UNEXPECTED', message: e instanceof Error ? e.message : 'Something went wrong.' } };
+  }
+}
+const failed = (r: unknown): r is Failure => typeof r === 'object' && r !== null && 'error' in r;
+
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <Box xcss={card}>
+      <Stack space="space.150">
+        <Heading size="small">{title}</Heading>
+        {children}
+      </Stack>
+    </Box>
+  );
+}
+
+function Verdict({ data }: { data: Readiness }) {
+  const { result, version, issueCount } = data;
+  const provisional = result.notEvaluated.length > 0 && result.gates.length === 0;
+  return (
+    <Stack space="space.100">
+      <Inline space="space.100" alignBlock="center">
+        <Heading size="large">{`${EMOJI[result.verdict]} ${result.verdict} · ${result.score}/100`}</Heading>
+        {provisional ? <Lozenge appearance="information">Provisional</Lozenge> : null}
+      </Inline>
+      <ProgressBar value={result.score / 100} appearance={result.verdict === 'Go' ? 'success' : 'default'} ariaLabel={`Score ${result.score} out of 100`} />
+      <Text>
+        <Link href={version.link} openNewTab>
+          {version.name}
+        </Link>
+        {` · ${version.releaseDate ? `release date ${version.releaseDate}` : 'no release date'} · ${issueCount} issues`}
+      </Text>
+    </Stack>
+  );
+}
+
+function Risks({ data }: { data: Readiness }) {
+  const head = {
+    cells: ['Issue', 'Summary', 'Findings', 'PR', 'Severity'].map((content) => ({ key: content, content })),
+  };
+  const rows = data.result.risks.map((r) => ({
+    key: r.issueKey ?? 'release',
+    cells: [
+      { key: 'issue', content: <Link href={r.link} openNewTab>{r.issueKey ?? 'Release'}</Link> },
+      { key: 'summary', content: <Text>{r.issueKey ? (data.summaries[r.issueKey] ?? '') : data.version.name}</Text> },
+      { key: 'findings', content: <Text>{r.text}</Text> },
+      {
+        key: 'pr',
+        content: (
+          <Inline space="space.050">
+            {r.prs.map((p) => (
+              <Link key={p.url} href={p.url} openNewTab>
+                {p.number ? `PR #${p.number}` : 'PR'}
+              </Link>
+            ))}
+          </Inline>
+        ),
+      },
+      { key: 'severity', content: <Lozenge appearance={SEVERITY[r.severity]}>{r.severity}</Lozenge> },
+    ],
+  }));
+  return <DynamicTable head={head} rows={rows} rowsPerPage={10} emptyView={<Text>The checks that ran found no risks.</Text>} />;
+}
+
+function Publish({ projectKey, versionName }: { projectKey: string; versionName: string }) {
+  const [spaces, setSpaces] = useState<Option[] | null>(null);
+  const [space, setSpace] = useState<Option | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [outcome, setOutcome] = useState<Published | Failure | null>(null);
+
+  useEffect(() => {
+    call<{ spaces: Space[] }>('getSpaces').then((r) => {
+      if (failed(r)) return setOutcome(r);
+      setSpaces(r.spaces.map((s) => ({ label: `${s.name} (${s.key})`, value: s.id })));
+    });
+  }, []);
+  useEffect(() => setOutcome(null), [versionName]);
+
+  const publish = async () => {
+    if (!space) return;
+    setBusy(true);
+    setOutcome(await call<Published>('publishReport', { versionName, spaceId: space.value }));
+    setBusy(false);
+  };
+
+  return (
+    <Section title="Publish report to Confluence">
+      <Inline space="space.100" alignBlock="center" shouldWrap>
+        <Box xcss={xcss({ width: '320px' })}>
+          <Select
+            inputId="space"
+            placeholder={spaces ? 'Choose a space' : 'Loading spaces…'}
+            isLoading={!spaces}
+            options={spaces ?? []}
+            value={space}
+            onChange={(o: Option | null) => setSpace(o)}
+          />
+        </Box>
+        <LoadingButton appearance="primary" isLoading={busy} isDisabled={!space} onClick={publish}>
+          Publish report
+        </LoadingButton>
+      </Inline>
+      {spaces && spaces.length === 0 ? <Text>No Confluence spaces you can see.</Text> : null}
+      {outcome && failed(outcome) ? (
+        <SectionMessage appearance="error" title="Couldn't publish">
+          <Text>{outcome.error.message}</Text>
+        </SectionMessage>
+      ) : null}
+      {outcome && !failed(outcome) ? (
+        <SectionMessage appearance="success" title={outcome.created ? 'Report published' : 'Report updated with a new version'}>
+          <Text>
+            {outcome.url ? (
+              <Link href={outcome.url} openNewTab>
+                {outcome.title}
+              </Link>
+            ) : (
+              outcome.title
+            )}
+          </Text>
+        </SectionMessage>
+      ) : null}
+      <Text>{`Project ${projectKey}. Pages are named "Release readiness: <version>: <date>"; publishing again on the same day adds a new version.`}</Text>
+    </Section>
+  );
+}
+
+function Report({ data }: { data: Readiness }) {
+  const { result } = data;
+  return (
+    <Stack space="space.200">
+      {result.gates.length ? (
+        <SectionMessage appearance="error" title="Gate: No-go whatever the score">
+          {result.gates.map((g) => (
+            <Text key={g.id}>{g.reason}</Text>
+          ))}
+        </SectionMessage>
+      ) : null}
+      {data.teamworkGraphIssues === 0 ? (
+        <SectionMessage appearance="warning" title="Teamwork Graph returned no development data">
+          <Text>ReadyLens used Jira's development fields instead, so PR details and approvals aren't checked. Refresh in a few minutes.</Text>
+        </SectionMessage>
+      ) : null}
+      <Section title="Top risks">
+        <Risks data={data} />
+      </Section>
+      {result.pathToGo.length ? (
+        <Section title="Path to Go">
+          <List type="ordered">
+            {result.pathToGo.map((s) => (
+              <ListItem key={s.fix}>
+                <Text>{`${s.fix}: ${s.scoreAfter}/100 (${s.verdictAfter})`}</Text>
+              </ListItem>
+            ))}
+          </List>
+        </Section>
+      ) : null}
+      {result.chase.length ? (
+        <Section title="Who to chase">
+          <Stack space="space.100">
+            {result.chase.map((c) => (
+              <Inline key={c.assignee?.accountId ?? 'unassigned'} space="space.100" alignBlock="center">
+                {c.assignee ? <User accountId={c.assignee.accountId} /> : <Text>Unassigned (needs an owner)</Text>}
+                <Text>{c.issueKeys.join(', ')}</Text>
+              </Inline>
+            ))}
+          </Stack>
+        </Section>
+      ) : null}
+      {result.notEvaluated.length ? (
+        <Section title="Not checked">
+          <List type="unordered">
+            {result.notEvaluated.map((n) => (
+              <ListItem key={n.id}>
+                <Text>{n.summary}</Text>
+              </ListItem>
+            ))}
+          </List>
+        </Section>
+      ) : null}
+    </Stack>
+  );
+}
+
+function App() {
+  const [versions, setVersions] = useState<Versions | Failure | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [readiness, setReadiness] = useState<Readiness | Failure | null>(null);
+  const [rovoEnabled, setRovoEnabled] = useState(false);
+
+  useEffect(() => {
+    call<Versions>('getVersions').then((r) => {
+      setVersions(r);
+      if (!failed(r)) setSelected(r.defaultVersion);
+    });
+    rovo.isEnabled().then(setRovoEnabled, () => setRovoEnabled(false));
+  }, []);
+
+  const load = (versionName: string) => {
+    setReadiness(null);
+    call<Readiness>('getReadiness', { versionName }).then(setReadiness);
+  };
+  useEffect(() => {
+    if (selected) load(selected);
+  }, [selected]);
+
+  if (!versions) return <Spinner label="Loading versions" />;
+  if (failed(versions)) {
+    return (
+      <SectionMessage appearance="error" title="Couldn't read this project's versions">
+        <Text>{versions.error.message}</Text>
+      </SectionMessage>
+    );
+  }
+  if (!versions.versions.length) {
+    return <EmptyState header="No unreleased versions" description="Create a fix version in this project's Releases, add issues to it, then come back." />;
+  }
+
+  const options = versions.versions.map((v) => ({ label: v.releaseDate ? `${v.name} (${v.releaseDate})` : v.name, value: v.name }));
+  const ask = () =>
+    selected &&
+    rovo.open({ ...AGENT, prompt: `Is release ${selected} in project ${versions.projectKey} ready to ship?` }).catch(() => setRovoEnabled(false));
+
+  return (
+    <Stack space="space.300">
+      <Inline space="space.100" alignBlock="center" shouldWrap spread="space-between">
+        <Box xcss={xcss({ width: '320px' })}>
+          <Select
+            inputId="version"
+            options={options}
+            value={options.find((o) => o.value === selected) ?? null}
+            onChange={(o: Option | null) => o && setSelected(o.value)}
+          />
+        </Box>
+        <Inline space="space.100">
+          <Button onClick={() => selected && load(selected)} isDisabled={!readiness}>
+            Refresh
+          </Button>
+          {rovoEnabled ? (
+            <Button appearance="discovery" onClick={ask}>
+              Ask ReadyLens
+            </Button>
+          ) : null}
+        </Inline>
+      </Inline>
+      {!readiness ? <Spinner label="Checking the release" /> : null}
+      {readiness && failed(readiness) ? (
+        <SectionMessage appearance="error" title="Couldn't check this release">
+          <Text>{readiness.error.message}</Text>
+        </SectionMessage>
+      ) : null}
+      {readiness && !failed(readiness) ? (
+        <Stack space="space.300">
+          <Verdict data={readiness} />
+          <Report data={readiness} />
+          <Publish projectKey={readiness.projectKey} versionName={readiness.version.name} />
+        </Stack>
+      ) : null}
+    </Stack>
+  );
+}
+
+ForgeReconciler.render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>,
+);

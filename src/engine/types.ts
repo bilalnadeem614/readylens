@@ -27,7 +27,7 @@ export interface NotEvaluated {
   id: RuleId;
   title: string;
   reason: string;
-  /** Ready to show, for example "PR approvals: not available from Teamwork Graph for this user (10 issues with PRs)". */
+  /** Ready to show, for example "PR approvals: not available from Teamwork Graph (10 issues with PRs)". */
   summary: string;
   issueKeys: string[];
 }
@@ -45,6 +45,8 @@ export interface Chase {
   issueKeys: string[];
   /** Points those issues cost the release. */
   points: number;
+  /** Ready-made Markdown, for example "[Ryan Lee](link): READY-18, READY-19". */
+  line: string;
 }
 
 /** All findings for one issue, as one line. issueKey null = the version itself. */
@@ -58,6 +60,8 @@ export interface Risk {
   /** PRs with a URL from the source. A PR without one is only named in the text. */
   prs: { number: string | null; url: string }[];
   assignee: Person | null;
+  /** Ready-made Markdown, for example "[READY-19](link): text · [PR #10](url)". */
+  line: string;
 }
 
 /** One fix on the way to Go, in the order that recovers the most. */

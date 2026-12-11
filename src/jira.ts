@@ -66,16 +66,37 @@ async function getJson<T>(path: Route): Promise<T> {
   return (await res.json()) as T;
 }
 
-async function findVersion(projectKey: string, versionName: string): Promise<JiraVersion> {
-  let versions: JiraVersion[];
+function projectKeyFrom(input?: string): string {
+  const projectKey = input?.trim().toUpperCase() ?? '';
+  if (!projectKey) throw new UserFacingError('MISSING_INPUT', 'Both a project key and a fix version name are needed.');
+  if (!/^[A-Z0-9_]+$/.test(projectKey)) {
+    throw new UserFacingError('INVALID_PROJECT_KEY', `"${projectKey}" is not a valid project key. Use the key, for example READY, not the project name.`);
+  }
+  return projectKey;
+}
+
+async function projectVersions(projectKey: string): Promise<JiraVersion[]> {
   try {
-    versions = await getJson<JiraVersion[]>(route`/rest/api/3/project/${projectKey}/versions`);
+    return await getJson<JiraVersion[]>(route`/rest/api/3/project/${projectKey}/versions`);
   } catch (e) {
     if (e instanceof UserFacingError && e.status === 404) {
       throw new UserFacingError('PROJECT_NOT_FOUND', `Project ${projectKey} does not exist, or you don't have permission to view it.`);
     }
     throw e;
   }
+}
+
+/** Unreleased, unarchived versions: the next release date first, undated ones last. */
+export async function listUnreleasedVersions(projectKeyInput?: string): Promise<{ name: string; releaseDate: string | null }[]> {
+  const versions = await projectVersions(projectKeyFrom(projectKeyInput));
+  return versions
+    .filter((v) => !v.released && !v.archived)
+    .map((v) => ({ name: v.name, releaseDate: v.releaseDate ?? null }))
+    .sort((a, b) => (a.releaseDate ?? '9999').localeCompare(b.releaseDate ?? '9999'));
+}
+
+async function findVersion(projectKey: string, versionName: string): Promise<JiraVersion> {
+  const versions = await projectVersions(projectKey);
   const match =
     versions.find((v) => v.name === versionName) ??
     versions.find((v) => v.name.trim().toLowerCase() === versionName.toLowerCase());
@@ -107,14 +128,9 @@ function statusCategory(key: string | undefined): ReleaseIssue['statusCategory']
 }
 
 export async function fetchRelease(projectKeyInput?: string, versionNameInput?: string): Promise<Release> {
-  const projectKey = projectKeyInput?.trim().toUpperCase() ?? '';
+  const projectKey = projectKeyFrom(projectKeyInput);
   const versionName = versionNameInput?.trim() ?? '';
-  if (!projectKey || !versionName) {
-    throw new UserFacingError('MISSING_INPUT', 'Both a project key and a fix version name are needed.');
-  }
-  if (!/^[A-Z0-9_]+$/.test(projectKey)) {
-    throw new UserFacingError('INVALID_PROJECT_KEY', `"${projectKey}" is not a valid project key. Use the key, for example READY, not the project name.`);
-  }
+  if (!versionName) throw new UserFacingError('MISSING_INPUT', 'Both a project key and a fix version name are needed.');
 
   const version = await findVersion(projectKey, versionName);
   const [rawIssues, server] = await Promise.all([
