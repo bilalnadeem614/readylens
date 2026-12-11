@@ -315,6 +315,7 @@ function toPathToGo(findings: Finding[], gates: Gate[]): Step[] {
 /** The assignees of the issues in the findings, most points at stake first. Grouped by account, never by name. */
 function whoToChase(risks: Risk[]): Chase[] {
   const groups = new Map<string, Chase>();
+  const links = new Map(risks.map((r) => [r.issueKey, r.link]));
   for (const risk of risks) {
     if (!risk.issueKey) continue;
     const id = risk.assignee?.accountId ?? '';
@@ -324,8 +325,9 @@ function whoToChase(risks: Risk[]): Chase[] {
     groups.set(id, group);
   }
   for (const c of groups.values()) {
-    const keys = c.issueKeys.join(', ');
-    c.line = c.assignee ? `${mdLink(c.assignee.name, c.assignee.link)}: ${keys}` : `Unassigned: ${keys} (needs an owner)`;
+    // Rovo turns links into smart links, and profile links don't resolve, so the name stays plain text.
+    const keys = c.issueKeys.map((k) => mdLink(k, links.get(k) ?? '')).join(', ');
+    c.line = c.assignee ? `${c.assignee.name.replace(/[[\]]/g, '')}: ${keys}` : `Unassigned: ${keys} (needs an owner)`;
   }
   return [...groups.values()].sort((a, b) => b.points - a.points || b.issueKeys.length - a.issueKeys.length);
 }

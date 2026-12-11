@@ -45,7 +45,7 @@ export interface Chase {
   issueKeys: string[];
   /** Points those issues cost the release. */
   points: number;
-  /** Ready-made Markdown, for example "[Ryan Lee](link): READY-18, READY-19". */
+  /** Ready-made Markdown for chat, for example "Ryan Lee: [READY-18](link), [READY-19](link)". */
   line: string;
 }
 

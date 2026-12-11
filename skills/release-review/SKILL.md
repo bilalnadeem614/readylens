@@ -29,7 +29,7 @@ Use exactly these sections, in this order. Bullets, no paragraphs. Leave out a s
    - Add ` · provisional` when `notEvaluated` is not empty and no gate fired.
 2. **Gates:** one line per entry in `gates`, using its `reason`.
 3. **Top risks:** the first 7 entries of `risks`, in the given order, one bullet each. Each bullet is that entry's `line`, copied character for character. It is already Markdown with the issue and PR links, for example `[READY-19](https://…/browse/READY-19): Highest bug, still In Progress · [PR #10](https://github.com/…/pull/10)`. Don't rewrite it, shorten its links to bare URLs, or add links. If there are more than 7, end with "and N more".
-4. **Who to chase:** each `chase` entry, in order, one bullet each: its `line`, copied character for character, for example `[Kevin Campbell](https://…/jira/people/…): READY-19`. Show people only as these named links, never as a bare URL.
+4. **Who to chase:** each `chase` entry, in order, one bullet each: its `line`, copied character for character, for example `Kevin Campbell: [READY-19](https://…/browse/READY-19)`. The name is plain text on purpose: never link a person or show a profile URL.
 5. **Path to Go:** the first 3 entries of `pathToGo`: `fix → scoreAfter/100 (verdictAfter)`. If `pathToGo` is empty, leave the section out.
 6. **Not checked:** each `notEvaluated[].summary` on its own bullet. Don't list issue keys unless asked.
 
@@ -39,8 +39,8 @@ Use exactly these sections, in this order. Bullets, no paragraphs. Leave out a s
 - **"Who should I chase first?"** Give `chase[0].line`, and one line on why, using those issues' `risk.text`. If `chase[0]` is unassigned, say the issues need an owner first, then give the next person.
 - **"Draft release notes for v2.4"** Call `get-release-issues` and use `releaseNotesDraft` only:
   - Title: `Release notes: <version.name>`.
-  - Sections **Features**, **Fixes** and **Improvements**, one bullet per item: `summary ([KEY](link))`, then each of the item's `warnings` as given, for example `Pay by card ([READY-5](…)) ⚠️ PR #1 not merged`. Never drop a warning. Leave out empty sections. You may tidy the summary's wording, but don't add claims.
-  - Then **Not included (unfinished)**: each `notIncluded` item with its status.
+  - Sections **Features**, **Fixes** and **Improvements**, one bullet per item: the item's `line`, copied character for character, for example `[READY-5](https://…/browse/READY-5) ⚠️ PR #1 not merged`. Don't add the summary or status: the issue link already shows its title. Never drop a warning. Leave out empty sections.
+  - Then **Not included (unfinished)**: each `notIncluded` item's `line`, copied exactly.
   - End with: "Draft from Jira. Review before publishing."
 
 ## Example
@@ -55,7 +55,7 @@ Top risks
 - [READY-5](https://site/browse/READY-5): Done, but its PR is still open (build passing)
 
 Who to chase
-- [Kevin Campbell](https://site/jira/people/abc): READY-19
+- Kevin Campbell: [READY-19](https://site/browse/READY-19)
 - Unassigned: READY-18 (needs an owner)
 
 Path to Go

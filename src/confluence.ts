@@ -42,6 +42,28 @@ export async function listSpaces(): Promise<Space[]> {
   return (body.results ?? []).map(({ id, key, name }) => ({ id, key, name }));
 }
 
+/** Full width, so the risks table has room. Best effort: the page is already published if this fails. */
+async function makeFullWidth(pageId: string): Promise<void> {
+  for (const key of ['content-appearance-published', 'content-appearance-draft']) {
+    try {
+      const found = await call<{ results?: { id: string; value?: unknown; version?: { number?: number } }[] }>(
+        route`/wiki/api/v2/pages/${pageId}/properties?key=${key}`,
+      );
+      const property = found.results?.[0];
+      if (!property) await call(route`/wiki/api/v2/pages/${pageId}/properties`, 'POST', { key, value: 'full-width' });
+      else if (property.value !== 'full-width') {
+        await call(route`/wiki/api/v2/pages/${pageId}/properties/${property.id}`, 'PUT', {
+          key,
+          value: 'full-width',
+          version: { number: (property.version?.number ?? 1) + 1 },
+        });
+      }
+    } catch (e) {
+      console.error(`Could not set ${key} on page ${pageId}: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+}
+
 /** Creates the page, or adds a new version to the page with the same title in that space. */
 export async function publishPage(spaceId: string, title: string, storage: string): Promise<{ url: string | null; created: boolean }> {
   if (!/^\d+$/.test(spaceId)) throw new UserFacingError('INVALID_SPACE', 'Choose a Confluence space first.');
@@ -58,6 +80,7 @@ export async function publishPage(spaceId: string, title: string, storage: strin
         version: { number: (existing.version?.number ?? 1) + 1, message: 'Updated by ReadyLens' },
       })
     : await call<PageResponse>(route`/wiki/api/v2/pages`, 'POST', { spaceId, status: 'current', title, body });
+  await makeFullWidth(page.id);
   // Both parts come from Confluence's own response.
   const base = page._links?.base ?? found._links?.base;
   return { url: base && page._links?.webui ? `${base}${page._links.webui}` : null, created: !existing };

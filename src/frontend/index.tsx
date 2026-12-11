@@ -11,7 +11,6 @@ import ForgeReconciler, {
   ListItem,
   LoadingButton,
   Lozenge,
-  ProgressBar,
   SectionMessage,
   Select,
   Spinner,
@@ -41,7 +40,8 @@ type Option = { label: string; value: string };
 
 const AGENT = { type: 'forge', agentKey: 'readylens-agent', agentName: 'ReadyLens' } as const;
 const EMOJI: Record<Verdict, string> = { Go: '🟢', Caution: '🟡', 'No-go': '🔴' };
-const SEVERITY: Record<Severity, 'danger' | 'warning' | 'neutral'> = { high: 'danger', medium: 'warning', low: 'neutral' };
+const SEVERITY: Record<Severity, 'removed' | 'moved' | 'default'> = { high: 'removed', medium: 'moved', low: 'default' };
+const VERDICT: Record<Verdict, 'removed' | 'moved' | 'success'> = { Go: 'success', Caution: 'moved', 'No-go': 'removed' };
 const card = xcss({ padding: 'space.200', borderColor: 'color.border', borderWidth: 'border.width', borderStyle: 'solid', borderRadius: 'border.radius' });
 
 /** Calls a resolver. Expected failures come back as { error }, anything else is thrown and shown the same way. */
@@ -71,10 +71,12 @@ function Verdict({ data }: { data: Readiness }) {
   return (
     <Stack space="space.100">
       <Inline space="space.100" alignBlock="center">
-        <Heading size="large">{`${EMOJI[result.verdict]} ${result.verdict} · ${result.score}/100`}</Heading>
-        {provisional ? <Lozenge appearance="information">Provisional</Lozenge> : null}
+        <Heading size="large">{`${EMOJI[result.verdict]} ${result.score}/100`}</Heading>
+        <Lozenge appearance={VERDICT[result.verdict]} isBold>
+          {result.verdict.toUpperCase()}
+        </Lozenge>
+        {provisional ? <Lozenge appearance="information">PROVISIONAL</Lozenge> : null}
       </Inline>
-      <ProgressBar value={result.score / 100} appearance={result.verdict === 'Go' ? 'success' : 'default'} ariaLabel={`Score ${result.score} out of 100`} />
       <Text>
         <Link href={version.link} openNewTab>
           {version.name}
@@ -89,11 +91,12 @@ function Risks({ data }: { data: Readiness }) {
   const head = {
     cells: ['Issue', 'Summary', 'Findings', 'PR', 'Severity'].map((content) => ({ key: content, content })),
   };
+  const gated = new Set(data.result.gates.flatMap((g) => g.issueKeys));
   const rows = data.result.risks.map((r) => ({
     key: r.issueKey ?? 'release',
     cells: [
-      { key: 'issue', content: <Link href={r.link} openNewTab>{r.issueKey ?? 'Release'}</Link> },
-      { key: 'summary', content: <Text>{r.issueKey ? (data.summaries[r.issueKey] ?? '') : data.version.name}</Text> },
+      { key: 'issue', content: <Link href={r.link} openNewTab>{r.issueKey ?? data.version.name}</Link> },
+      { key: 'summary', content: <Text>{r.issueKey ? (data.summaries[r.issueKey] ?? '') : 'Release notes / docs'}</Text> },
       { key: 'findings', content: <Text>{r.text}</Text> },
       {
         key: 'pr',
@@ -107,7 +110,17 @@ function Risks({ data }: { data: Readiness }) {
           </Inline>
         ),
       },
-      { key: 'severity', content: <Lozenge appearance={SEVERITY[r.severity]}>{r.severity}</Lozenge> },
+      {
+        key: 'severity',
+        content:
+          r.issueKey && gated.has(r.issueKey) ? (
+            <Lozenge appearance="removed" isBold>
+              BLOCKER
+            </Lozenge>
+          ) : (
+            <Lozenge appearance={SEVERITY[r.severity]}>{r.severity.toUpperCase()}</Lozenge>
+          ),
+      },
     ],
   }));
   return <DynamicTable head={head} rows={rows} rowsPerPage={10} emptyView={<Text>The checks that ran found no risks.</Text>} />;

@@ -17,8 +17,8 @@ it('groups Done work by type and leaves unfinished work out', () => {
   expect(keys(notes.fixes)).toEqual(['R-2']);
   expect(keys(notes.improvements)).toEqual(['R-3', 'R-5']);
   expect(notes.notIncluded).toEqual([
-    { key: 'R-6', summary: 'Bug R-6', link: 'https://x/browse/R-6', status: 'In Review' },
-    { key: 'R-7', summary: 'Story R-7', link: 'https://x/browse/R-7', status: 'To Do' },
+    { key: 'R-6', summary: 'Bug R-6', link: 'https://x/browse/R-6', status: 'In Review', line: '[R-6](https://x/browse/R-6) (In Review)' },
+    { key: 'R-7', summary: 'Story R-7', link: 'https://x/browse/R-7', status: 'To Do', line: '[R-7](https://x/browse/R-7) (To Do)' },
   ]);
 });
 
@@ -34,6 +34,7 @@ it("warns when Done work's code isn't shipped", () => {
     'R-5': dev({ latestBuild: 'failed' }),
   });
   expect(notes.features[0].warnings).toEqual(['⚠️ PR #4 not merged', '⚠️ PR not merged', '⚠️ build failing']);
+  expect(notes.fixes[0].line).toBe('[R-2](https://x/browse/R-2) ⚠️ PR not merged');
   expect(notes.fixes[0].warnings).toEqual(['⚠️ PR not merged']);
   expect(notes.improvements.map((i) => i.warnings)).toEqual([[], []]);
   expect(notes.notIncluded[0]).not.toHaveProperty('warnings');

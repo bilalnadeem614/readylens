@@ -25,6 +25,9 @@ const issue = (key: string, category: string, type: string, priority = 'Medium')
 let versions: unknown[];
 let existingPage: { id: string; version: { number: number } } | null;
 let confluenceStatus: number;
+let properties: Record<string, { id: string; value: string; version: { number: number } }>;
+const pageCall = () => requestConfluence.mock.calls.filter(([p, i]) => i?.method !== 'GET' && !p.value.includes('/properties')).at(-1)!;
+const propertyCalls = () => requestConfluence.mock.calls.filter(([p, i]) => i?.method !== 'GET' && p.value.includes('/properties')).map(([p, i]) => [i.method, p.value, JSON.parse(i.body)]);
 let jiraPaths: string[];
 
 beforeEach(() => {
@@ -42,6 +45,7 @@ beforeEach(() => {
   ];
   existingPage = null;
   confluenceStatus = 200;
+  properties = {};
   // Teamwork Graph down, as seen live: every call fails.
   requestTeamworkGraph.mockResolvedValue({ ok: true, status: 200, text: async () => JSON.stringify({ errors: [{ message: 'Permission checks are temporarily unavailable.' }] }) });
   requestJira.mockImplementation(async ({ value }: { value: string }) => {
@@ -59,6 +63,11 @@ beforeEach(() => {
   requestConfluence.mockImplementation(async ({ value }: { value: string }, init?: { method?: string; body?: string }) => {
     if (confluenceStatus !== 200) return reply(confluenceStatus, { message: 'nope' });
     if (value.startsWith('/wiki/api/v2/spaces')) return reply(200, { results: [{ id: '100', key: 'ENG', name: 'Engineering', type: 'global' }] });
+    if (value.includes('/properties?')) {
+      const key = new URLSearchParams(value.split('?')[1]).get('key')!;
+      return reply(200, { results: properties[key] ? [properties[key]] : [] });
+    }
+    if (value.includes('/properties')) return reply(200, {});
     if (value.startsWith('/wiki/api/v2/pages?')) return reply(200, { results: existingPage ? [existingPage] : [], _links: { base: 'https://x/wiki' } });
     const body = JSON.parse(init?.body ?? '{}');
     return reply(200, { id: body.id ?? '900', _links: { base: 'https://x/wiki', webui: `/spaces/ENG/pages/${body.id ?? '900'}` } });
@@ -113,8 +122,12 @@ it('creates the report page when none exists, and links to it from Confluence’
   const r = await pageFunctions.publishReport({ versionName: 'v2.4', spaceId: '100' }, context);
   vi.useRealTimers();
   expect(r).toEqual({ title: 'Release readiness: v2.4: 2026-12-11', url: 'https://x/wiki/spaces/ENG/pages/900', created: true });
-  const [path, init] = requestConfluence.mock.calls.at(-1)!;
+  const [path, init] = pageCall();
   expect([path.value, init.method]).toEqual(['/wiki/api/v2/pages', 'POST']);
+  expect(propertyCalls()).toEqual([
+    ['POST', '/wiki/api/v2/pages/900/properties', { key: 'content-appearance-published', value: 'full-width' }],
+    ['POST', '/wiki/api/v2/pages/900/properties', { key: 'content-appearance-draft', value: 'full-width' }],
+  ]);
   const body = JSON.parse(init.body);
   expect(body).toMatchObject({ spaceId: '100', status: 'current', title: 'Release readiness: v2.4: 2026-12-11', body: { representation: 'storage' } });
   expect(body.body.value).toContain('<strong>');
@@ -124,12 +137,18 @@ it('creates the report page when none exists, and links to it from Confluence’
 
 it('adds a new version to an existing page instead of making a duplicate', async () => {
   existingPage = { id: '555', version: { number: 3 } };
+  properties = {
+    'content-appearance-published': { id: 'p1', value: 'fixed-width', version: { number: 2 } },
+    'content-appearance-draft': { id: 'p2', value: 'full-width', version: { number: 1 } },
+  };
   const r = await pageFunctions.publishReport({ versionName: 'v2.4', spaceId: '100' }, context);
   expect(r).toMatchObject({ url: 'https://x/wiki/spaces/ENG/pages/555', created: false });
-  const [path, init] = requestConfluence.mock.calls.at(-1)!;
+  const [path, init] = pageCall();
   expect([path.value, init.method]).toEqual(['/wiki/api/v2/pages/555', 'PUT']);
   expect(JSON.parse(init.body)).toMatchObject({ id: '555', status: 'current', version: { number: 4 } });
   expect(requestConfluence.mock.calls.filter(([, i]) => i?.method === 'POST')).toHaveLength(0);
+  // Only the property that isn't full width yet changes.
+  expect(propertyCalls()).toEqual([['PUT', '/wiki/api/v2/pages/555/properties/p1', { key: 'content-appearance-published', value: 'full-width', version: { number: 3 } }]]);
 });
 
 it('refuses a missing space, and relays Confluence permission errors', async () => {

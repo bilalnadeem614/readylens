@@ -34,6 +34,7 @@ it('holds the verdict, gate, risks, path to Go, chase list, skipped checks and r
   });
   expect(html).toContain('<ac:parameter ac:name="colour">Red</ac:parameter><ac:parameter ac:name="title">No-go</ac:parameter>');
   expect(html).toContain('<ac:structured-macro ac:name="warning">');
+  expect(html).toContain('<td><ac:structured-macro ac:name="status"><ac:parameter ac:name="colour">Red</ac:parameter><ac:parameter ac:name="title">Blocker</ac:parameter>');
   expect(html).toContain('<a href="https://x/browse/READY-5">READY-5</a></td><td>Pay with &lt;cards&gt; &amp; wallets</td><td>Done, but PR #1 is still open (build passing)</td><td><a href="https://github.com/o/r/pull/1">PR #1</a></td>');
   expect(html).toContain('<h2>Path to Go</h2><ol><li>READY-19: fix and close the critical bug');
   expect(html).toContain('<a href="https://x/jira/people/k1">Kevin &lt;Campbell&gt;</a>: READY-19');
@@ -49,6 +50,7 @@ it('only links to URLs from the data', () => {
     { 'READY-1': dev({ pullRequests: [{ number: '7', title: 'PR', url: null, repo: null, state: 'open', approvals: null, filesChanged: null }] }), 'READY-2': dev() },
     false,
   );
+  expect(html).toContain('<a href="https://x/projects/READY/versions/10">v2.4</a></td><td>Release notes / docs</td>');
   const hrefs = [...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
   expect(new Set(hrefs)).toEqual(new Set(['https://x/projects/READY/versions/10', 'https://x/browse/READY-1', 'https://x/browse/READY-2']));
 });

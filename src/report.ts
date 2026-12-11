@@ -44,15 +44,16 @@ export function buildReport({ projectKey, version, issues, result, notes, now }:
   if (result.gates.length) parts.push(macro('warning', result.gates.map((g) => `<p>${esc(g.reason)}</p>`).join('')));
 
   if (result.risks.length) {
+    const gated = new Set(result.gates.flatMap((g) => g.issueKeys));
     const rows = result.risks.map((r) => {
       const prs = r.prs.map((p) => a(p.url, p.number ? `PR #${p.number}` : 'PR')).join(', ');
       const owner = r.assignee ? a(r.assignee.link, r.assignee.name) : r.issueKey ? 'Unassigned' : '';
       const cells = [
-        a(r.link, r.issueKey ?? 'Release'),
-        esc(r.issueKey ? (summary.get(r.issueKey) ?? '') : version.name),
+        a(r.link, r.issueKey ?? version.name),
+        esc(r.issueKey ? (summary.get(r.issueKey) ?? '') : 'Release notes / docs'),
         esc(r.text),
         prs,
-        status(SEVERITY[r.severity], r.severity),
+        r.issueKey && gated.has(r.issueKey) ? status('Red', 'Blocker') : status(SEVERITY[r.severity], r.severity),
         owner,
       ];
       return `<tr>${cells.map((c) => `<td>${c}</td>`).join('')}</tr>`;

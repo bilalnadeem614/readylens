@@ -6,6 +6,8 @@ export interface NoteItem {
   link: string;
   /** For Done work whose code isn't shipped yet, for example "⚠️ PR #4 not merged". */
   warnings: string[];
+  /** Ready-made Markdown for chat, for example "[READY-5](link) ⚠️ PR not merged". Rovo's smart card shows the title. */
+  line: string;
 }
 
 export interface ReleaseNotesDraft {
@@ -35,10 +37,11 @@ export function draftReleaseNotes(issues: ReleaseIssue[], dev: Record<string, De
   const notes: ReleaseNotesDraft = { features: [], fixes: [], improvements: [], notIncluded: [] };
   for (const { key, summary, link, type, status, statusCategory } of issues) {
     if (statusCategory !== 'Done') {
-      notes.notIncluded.push({ key, summary, link, status });
+      notes.notIncluded.push({ key, summary, link, status, line: `[${key}](${link}) (${status})` });
       continue;
     }
-    const item = { key, summary, link, warnings: warningsFor(dev[key]) };
+    const warnings = warningsFor(dev[key]);
+    const item = { key, summary, link, warnings, line: [`[${key}](${link})`, ...warnings].join(' ') };
     const kind = type.trim().toLowerCase();
     if (kind === 'bug') notes.fixes.push(item);
     else if (FEATURE_TYPES.includes(kind)) notes.features.push(item);

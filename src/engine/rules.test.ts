@@ -191,9 +191,9 @@ describe('who to chase', () => {
       hasReleaseDocs: false,
     });
     expect(r.chase).toEqual([
-      { assignee: sam, issueKeys: ['READY-1', 'READY-3'], points: 40, line: '[Sam Lee](https://x/jira/people/acc-sam): READY-1, READY-3' },
-      { assignee: alex, issueKeys: ['READY-2'], points: 20, line: '[Alex Kim](https://x/jira/people/acc-alex): READY-2' },
-      { assignee: null, issueKeys: ['READY-4'], points: 20, line: 'Unassigned: READY-4 (needs an owner)' },
+      { assignee: sam, issueKeys: ['READY-1', 'READY-3'], points: 40, line: 'Sam Lee: [READY-1](https://x/browse/READY-1), [READY-3](https://x/browse/READY-1)' },
+      { assignee: alex, issueKeys: ['READY-2'], points: 20, line: 'Alex Kim: [READY-2](https://x/browse/READY-1)' },
+      { assignee: null, issueKeys: ['READY-4'], points: 20, line: 'Unassigned: [READY-4](https://x/browse/READY-1) (needs an owner)' },
     ]);
     expect(new Set(r.chase.map((c) => c.assignee?.link)).size).toBe(3);
   });
