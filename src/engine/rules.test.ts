@@ -30,7 +30,7 @@ afterEach(() => {
 });
 
 it('gives a clean release 100 / Go', () => {
-  expect(run()).toEqual({ score: 100, verdict: 'Go', gates: [], findings: [], notEvaluated: [], chase: [] });
+  expect(run()).toEqual({ score: 100, verdict: 'Go', gates: [], findings: [], notEvaluated: [], chase: [], risks: [], pathToGo: [] });
 });
 
 describe('rules', () => {
@@ -39,7 +39,7 @@ describe('rules', () => {
     expect(ids({ dev: withPrs(pr({ state: 'draft' })) })).toEqual(['done-pr-unmerged']);
     expect(ids({ dev: withPrs(pr({ state: 'declined' })) })).toEqual([]);
     expect(run({ dev: withPrs(pr({ state: 'open' })) }).findings[0]).toMatchObject({
-      detail: 'READY-1 is Done but PR #1 is still open. Latest build: passed.',
+      detail: 'Done, but PR #1 is still open (build passing)',
       link: 'https://x/pr/1', pr: { number: '1', title: 'PR', url: 'https://x/pr/1', repo: 'o/r', state: 'open' }, build: 'passed',
     });
     // Jira only says that an open PR exists, not which one.
@@ -54,7 +54,7 @@ describe('rules', () => {
 
   it('failing-build, only when the latest build failed', () => {
     const r = run({ dev: { 'READY-1': dev({ latestBuild: 'failed' }) } });
-    expect(r.findings).toMatchObject([{ id: 'failing-build', detail: 'READY-1 has a failing build on PR #1 (merged). Latest build: failed.', link: 'https://x/pr/1' }]);
+    expect(r.findings).toMatchObject([{ id: 'failing-build', detail: 'build failing on PR #1', link: 'https://x/pr/1' }]);
     for (const latestBuild of ['pending', 'unknown'] as const) {
       const other = run({ dev: { 'READY-1': dev({ latestBuild }) } });
       expect(other.findings).toEqual([]);
@@ -178,7 +178,7 @@ describe('who to chase', () => {
   const alex = person('Alex Kim', 'acc-alex');
   const sam = person('Sam Lee', 'acc-sam');
 
-  it("links each person to their own account, grouped by account and ranked by issues", () => {
+  it("links each person to their own account, grouped by account and ranked by points", () => {
     const r = run({
       issues: [
         open({ key: 'READY-1', type: 'Bug', priority: 'Critical', assignee: sam }),
@@ -191,9 +191,9 @@ describe('who to chase', () => {
       hasReleaseDocs: false,
     });
     expect(r.chase).toEqual([
-      { assignee: sam, issueKeys: ['READY-1', 'READY-3'] },
-      { assignee: alex, issueKeys: ['READY-2'] },
-      { assignee: null, issueKeys: ['READY-4'] },
+      { assignee: sam, issueKeys: ['READY-1', 'READY-3'], points: 40 },
+      { assignee: alex, issueKeys: ['READY-2'], points: 20 },
+      { assignee: null, issueKeys: ['READY-4'], points: 20 },
     ]);
     expect(new Set(r.chase.map((c) => c.assignee?.link)).size).toBe(3);
   });
@@ -201,7 +201,7 @@ describe('who to chase', () => {
   it('lists an issue once, however many findings it has', () => {
     const r = run({ issues: [open({ type: 'Bug', priority: 'Critical', assignee: sam })], version: releaseOn('2026-12-11') });
     expect(r.findings).toHaveLength(2);
-    expect(r.chase).toEqual([{ assignee: sam, issueKeys: ['READY-1'] }]);
+    expect(r.chase).toEqual([{ assignee: sam, issueKeys: ['READY-1'], points: 28 }]);
   });
 });
 
@@ -303,6 +303,37 @@ describe('whole releases', () => {
   it('is still No-go on score alone, without the gated bug', () => {
     const r = run({ ...release(demo.filter(([n]) => n !== 19)), hasReleaseDocs: false });
     expect(r).toMatchObject({ score: 42, verdict: 'No-go', gates: [] });
+  });
+
+  it('gives one plain line per issue, most severe first, with PR links only from the source', () => {
+    const r = run({ ...release(demo), hasReleaseDocs: false, version: releaseOn('2026-12-15'), now: new Date('2026-12-13T10:00:00Z') });
+    expect(r.risks.map((x) => [x.issueKey, x.severity, x.points, x.text])).toEqual([
+      ['READY-19', 'high', 43, 'Critical bug, still In Progress; build failing on PR #10; release date is in 2 days'],
+      ['READY-10', 'high', 23, 'PR #5 merged without review; build failing'],
+      ['READY-5', 'high', 15, 'Done, but PR #1 is still open (build passing)'],
+      ['READY-8', 'medium', 8, 'PR #4 merged without review'],
+      ['READY-15', 'medium', 8, 'Still In Progress, release date is in 2 days'],
+      ['READY-9', 'medium', 5, 'Done, but no linked code'],
+      ['READY-14', 'medium', 5, 'Done, but no linked code'],
+      [null, 'low', 3, 'No release notes or docs page linked to v2.4'],
+    ]);
+    expect(r.risks[0]).toMatchObject({ link: 'https://x/browse/READY-1', prs: [{ number: '10', url: 'https://x/pull/10' }] });
+    expect(r.risks.at(-1)).toMatchObject({ link: '', prs: [] }); // the version's own link
+    for (const risk of r.risks) expect(risk.text).not.toMatch(/\b(\w+) \1\b|PR #(\d+).*PR #\2/i);
+  });
+
+  it('plans the path to Go: the gate first, then the fixes that recover the most', () => {
+    const r = run({ ...release(demo), hasReleaseDocs: false });
+    expect(r.pathToGo).toEqual([
+      { issueKeys: ['READY-19'], fix: 'READY-19: fix and close the critical bug', scoreAfter: 42, verdictAfter: 'No-go' },
+      { issueKeys: ['READY-10'], fix: 'READY-10: get the build passing; get PR #5 reviewed', scoreAfter: 64, verdictAfter: 'Caution' },
+      { issueKeys: ['READY-5'], fix: 'READY-5: merge PR #1, or reopen the issue', scoreAfter: 79, verdictAfter: 'Caution' },
+      { issueKeys: ['READY-8'], fix: 'READY-8: get PR #4 reviewed', scoreAfter: 87, verdictAfter: 'Go' },
+    ]);
+  });
+
+  it('has no path when the release is already Go', () => {
+    expect(run({ ...release(demo.filter(([n]) => [6, 7].includes(n))), hasReleaseDocs: false }).pathToGo).toEqual([]);
   });
 
   it('puts a clean release in Go, even with small blemishes', () => {

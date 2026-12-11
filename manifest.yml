@@ -7,11 +7,23 @@ modules:
       prompt: resource:agent-prompt;agent-prompt.md
       conversationStarters:
         - Is release v2.4 in project READY ready to ship?
-        - List the issues in release v2.4 of project READY
+        - What would it take to get v2.4 to Go?
+        - Draft release notes for v2.4 in project READY
       actions:
         - get-release-issues
         - get-dev-context
         - compute-confidence
+      skills:
+        - release-review
+  rovo:skill:
+    - key: release-review
+      source:
+        dir: skills/release-review
+      dependencies:
+        tools:
+          - compute-confidence
+          - get-release-issues
+          - get-dev-context
   action:
     - key: get-release-issues
       name: Get release issues
@@ -19,7 +31,7 @@ modules:
       actionVerb: GET
       description: |
         Lists every Jira issue in a release (fix version): key, summary, status, type, priority,
-        assignee, updated and link. Use it to list issues or find assignees, not to judge readiness.
+        assignee, updated and link. Use it to list issues and to draft release notes, not to judge readiness.
       inputs:
         projectKey:
           title: Project key
@@ -54,8 +66,8 @@ modules:
       function: compute-confidence-fn
       actionVerb: GET
       description: |
-        Runs fixed risk checks on a Jira release (fix version). Returns score, verdict, gates, ranked
-        findings and checks not evaluated. Always use before answering about readiness, risk, score or verdict.
+        Runs fixed risk checks on a Jira release (fix version). Returns score, verdict, gates, one risk line
+        per issue, the path to Go, who to chase and checks not evaluated. Use before any answer about readiness.
       inputs:
         projectKey:
           title: Project key
@@ -78,6 +90,13 @@ resources:
   - key: agent-prompt
     path: resources/prompts
 app:
+  rovo:
+    tag: readylns
+    description: Checks whether a Jira release is really ready to ship.
+    keywords:
+      - release
+      - readiness
+      - risk
   runtime:
     name: nodejs22.x
   id: ari:cloud:ecosystem::app/ef48e616-a8d1-4cf2-83b6-c42f0cfd1be2

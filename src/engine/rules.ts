@@ -1,5 +1,7 @@
 import type {
   Chase,
+  Risk,
+  Step,
   ConfidenceResult,
   DevContext,
   EngineInput,
@@ -48,6 +50,8 @@ const DONE_ONLY_RULES: RuleId[] = ['done-pr-unmerged', 'no-linked-code'];
 
 const SEVERITY_ORDER: Record<Severity, number> = { high: 0, medium: 1, low: 2 };
 const DAY_MS = 86_400_000;
+const VERDICT_RANK: Record<Verdict, number> = { 'No-go': 0, Caution: 1, Go: 2 };
+const MAX_STEPS = 6;
 
 export function verdictFor(score: number): Verdict {
   if (score >= CONFIG.verdict.go) return 'Go';
@@ -99,28 +103,33 @@ function daysUntil(date: string, now: Date): number {
   return Math.round((Date.parse(date) - Date.parse(now.toISOString().slice(0, 10))) / DAY_MS);
 }
 
+const days = (n: number) => `${n} day${n === 1 ? '' : 's'}`;
+const BUILD_WORDS: Record<DevContext['latestBuild'], string | null> = {
+  passed: 'build passing',
+  failed: 'build failing',
+  pending: 'build running',
+  unknown: null,
+};
+
+// Each detail is a short phrase that reads after "READY-5: ". Several phrases for one issue are joined with "; ".
 function checkIssue(issue: ReleaseIssue, daysLeft: number | null): Finding[] {
   if (issue.statusCategory === 'Done') return [];
   const found: Finding[] = [];
-  if (isOpenCriticalBug(issue)) {
-    found.push(
-      finding('open-blocker-bug', issue.key, `"${issue.summary}" is a ${issue.priority} bug and is still ${issue.status}.`, issue.link),
-    );
-  }
+  const bug = isOpenCriticalBug(issue);
+  if (bug) found.push(finding('open-blocker-bug', issue.key, `${issue.priority} bug, still ${issue.status}`, issue.link));
   if (daysLeft !== null && daysLeft <= CONFIG.nearReleaseDays) {
-    const when = daysLeft < 0 ? `was ${-daysLeft} day(s) ago` : daysLeft === 0 ? 'is today' : `is in ${daysLeft} day(s)`;
-    found.push(
-      finding('not-started-near-release', issue.key, `"${issue.summary}" is still ${issue.status} and the release date ${when}.`, issue.link),
-    );
+    const when = daysLeft < 0 ? `was ${days(-daysLeft)} ago` : daysLeft === 0 ? 'is today' : `is in ${days(daysLeft)}`;
+    // The bug phrase already gives the status.
+    found.push(finding('not-started-near-release', issue.key, `${bug ? '' : `still ${issue.status}, `}release date ${when}`, issue.link));
   }
   return found;
 }
 
-const prName = (pr: PullRequest) => (pr.number ? `PR #${pr.number}` : `PR "${pr.title}"`);
+const prName = (pr: Pick<PullRequest, 'number' | 'title'>) => (pr.number ? `PR #${pr.number}` : pr.title ? `PR "${pr.title}"` : 'its PR');
 
 function prFinding(id: RuleId, issue: ReleaseIssue, pr: PullRequest, dev: DevContext, detail: string): Finding {
   return {
-    ...finding(id, issue.key, `${detail} Latest build: ${dev.latestBuild}.`, pr.url ?? issue.link),
+    ...finding(id, issue.key, detail, pr.url ?? issue.link),
     pr: { number: pr.number, title: pr.title, url: pr.url, repo: pr.repo, state: pr.state },
     build: dev.latestBuild,
   };
@@ -130,21 +139,21 @@ function checkDev(issue: ReleaseIssue, dev: DevContext): Finding[] {
   if (!dev.hasCode) {
     // Work that isn't finished may simply not have any code yet.
     return issue.statusCategory === 'Done' && CONFIG.codeIssueTypes.includes(issue.type.toLowerCase())
-      ? [finding('no-linked-code', issue.key, `"${issue.summary}" is ${issue.status} but has no linked PRs or commits.`, issue.link)]
+      ? [finding('no-linked-code', issue.key, 'Done, but no linked code', issue.link)]
       : [];
   }
 
   const found: Finding[] = [];
+  // A failing build gets its own phrase, so it isn't repeated here.
+  const build = dev.latestBuild === 'failed' ? null : BUILD_WORDS[dev.latestBuild];
+  const buildNote = build ? ` (${build})` : '';
   if (issue.statusCategory === 'Done') {
     const unmerged = dev.pullRequests.find((p) => p.state === 'open' || p.state === 'draft');
     if (unmerged) {
       const state = unmerged.state === 'draft' ? 'a draft' : 'open';
-      found.push(prFinding('done-pr-unmerged', issue, unmerged, dev, `${issue.key} is ${issue.status} but ${prName(unmerged)} is still ${state}.`));
+      found.push(prFinding('done-pr-unmerged', issue, unmerged, dev, `Done, but ${prName(unmerged)} is still ${state}${buildNote}`));
     } else if (dev.hasOpenPr) {
-      found.push({
-        ...finding('done-pr-unmerged', issue.key, `${issue.key} is ${issue.status} but still has an open PR. Latest build: ${dev.latestBuild}.`, issue.link),
-        build: dev.latestBuild,
-      });
+      found.push({ ...finding('done-pr-unmerged', issue.key, `Done, but its PR is still open${buildNote}`, issue.link), build: dev.latestBuild });
     }
   }
 
@@ -153,8 +162,8 @@ function checkDev(issue: ReleaseIssue, dev: DevContext): Finding[] {
     const pr = dev.pullRequests.length === 1 ? dev.pullRequests[0] : undefined;
     found.push(
       pr
-        ? prFinding('failing-build', issue, pr, dev, `${issue.key} has a failing build on ${prName(pr)} (${pr.state}).`)
-        : { ...finding('failing-build', issue.key, `The latest build for ${issue.key} failed.`, dev.buildUrl ?? issue.link), build: 'failed' },
+        ? prFinding('failing-build', issue, pr, dev, `build failing on ${prName(pr)}`)
+        : { ...finding('failing-build', issue.key, 'latest build failing', dev.buildUrl ?? issue.link), build: 'failed' },
     );
   }
   return found;
@@ -163,10 +172,10 @@ function checkDev(issue: ReleaseIssue, dev: DevContext): Finding[] {
 function checkPullRequest(issue: ReleaseIssue, pr: PullRequest, dev: DevContext): Finding[] {
   const found: Finding[] = [];
   if (pr.state === 'merged' && pr.approvals === 0) {
-    found.push(prFinding('merged-no-approvals', issue, pr, dev, `${prName(pr)} for ${issue.key} was merged with 0 approvals.`));
+    found.push(prFinding('merged-no-approvals', issue, pr, dev, `${prName(pr)} merged without review`));
   }
   if (pr.state !== 'declined' && pr.filesChanged !== null && pr.filesChanged > CONFIG.largePrFiles) {
-    found.push(prFinding('large-pr', issue, pr, dev, `${prName(pr)} for ${issue.key} changes ${pr.filesChanged} files.`));
+    found.push(prFinding('large-pr', issue, pr, dev, `${prName(pr)} changes ${pr.filesChanged} files`));
   }
   return found;
 }
@@ -206,19 +215,110 @@ function checkGates(issues: ReleaseIssue[]): Gate[] {
   return [{ id: 'open-critical-bug', reason: `No-go whatever the score, because critical bugs are still open: ${list}.`, issueKeys: bugs.map((b) => b.key) }];
 }
 
-/** The assignees of the issues in the findings, most findings first. Grouped by account, never by name. */
-function whoToChase(findings: Finding[], issues: ReleaseIssue[]): Chase[] {
+const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+const VERSION = 'version'; // Group key for findings about the version itself.
+const groupKey = (f: Finding) => f.issueKey ?? VERSION;
+const points = (findings: Finding[]) => findings.reduce((n, f) => n + f.deduction, 0);
+
+function byGroup(findings: Finding[]): Map<string, Finding[]> {
+  const groups = new Map<string, Finding[]>();
+  for (const f of findings) groups.set(groupKey(f), [...(groups.get(groupKey(f)) ?? []), f]);
+  return groups;
+}
+
+/** Joins an issue's phrases. A failing build on a PR that another phrase already names just says "build failing", last. */
+function riskText(group: Finding[]): string {
+  const named = (f: Finding) => f.id === 'failing-build' && f.pr && group.some((o) => o !== f && o.pr?.url === f.pr?.url && o.pr?.number === f.pr?.number);
+  return [...group.filter((f) => !named(f)).map((f) => f.detail), ...group.filter(named).map(() => 'build failing')].join('; ');
+}
+
+/** One line per issue, most severe first, then the most points. */
+function toRisks(findings: Finding[], issues: ReleaseIssue[]): Risk[] {
   const byKey = new Map(issues.map((i) => [i.key, i]));
+  const risks = [...byGroup(findings)].map(([key, group]): Risk => {
+    const issue = byKey.get(key);
+    const severity = group.reduce((s, f) => (SEVERITY_ORDER[f.severity] < SEVERITY_ORDER[s] ? f.severity : s), group[0].severity);
+    const prs = new Map<string, { number: string | null; url: string }>();
+    for (const f of group) if (f.pr?.url) prs.set(f.pr.url, { number: f.pr.number, url: f.pr.url });
+    return {
+      issueKey: issue?.key ?? null,
+      link: issue?.link ?? group[0].link,
+      severity,
+      points: points(group),
+      text: capitalize(riskText(group)),
+      prs: [...prs.values()],
+      assignee: issue?.assignee ?? null,
+    };
+  });
+  return risks.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] || b.points - a.points);
+}
+
+const prRef = (f: Finding) => (f.pr ? prName(f.pr) : 'its PR');
+const FIXES: Record<RuleId, (f: Finding) => string> = {
+  'open-blocker-bug': () => 'fix and close the bug',
+  'done-pr-unmerged': (f) => `merge ${prRef(f)}, or reopen the issue`,
+  'failing-build': () => 'get the build passing',
+  'merged-no-approvals': (f) => `get ${prRef(f)} reviewed`,
+  'no-linked-code': () => 'link its code, or confirm it needed none',
+  'not-started-near-release': () => 'finish it, or move it out of the release',
+  'large-pr': (f) => `split ${prRef(f)}`,
+  'no-release-docs': () => 'link release notes or a docs page to the version',
+};
+
+function describeFix(keys: string[], group: Finding[], gate: boolean): string {
+  if (gate) return `${keys.join(', ')}: fix and close the critical bug${keys.length > 1 ? 's' : ''}`;
+  const fixes = [...new Set(group.map((f) => FIXES[f.id](f)))].join('; ');
+  return keys.length ? `${keys[0]}: ${fixes}` : capitalize(fixes);
+}
+
+/**
+ * Greedy: each step takes the fix that leaves the best verdict, then the best score. Fixing an issue removes all
+ * of its findings. The critical bugs are one step, because the gate only clears when all of them are fixed.
+ */
+function toPathToGo(findings: Finding[], gates: Gate[]): Step[] {
+  const gated = new Set(gates.flatMap((g) => g.issueKeys));
+  const groups = byGroup(findings);
+  const candidates: { keys: string[]; group: Finding[]; gate: boolean }[] = [];
+  if (gated.size) {
+    candidates.push({ keys: [...gated], group: [...gated].flatMap((k) => groups.get(k) ?? []), gate: true });
+  }
+  for (const [key, group] of groups) {
+    if (!gated.has(key)) candidates.push({ keys: key === VERSION ? [] : [key], group, gate: false });
+  }
+
+  const steps: Step[] = [];
+  let remaining = findings;
+  let gateOpen = gated.size > 0;
+  while (candidates.length && steps.length < MAX_STEPS && (gateOpen || verdictFor(scoreFindings(remaining)) !== 'Go')) {
+    const outcomes = candidates.map((c) => {
+      const left = remaining.filter((f) => !c.group.includes(f));
+      const scoreAfter = scoreFindings(left);
+      const verdictAfter: Verdict = gateOpen && !c.gate ? 'No-go' : verdictFor(scoreAfter);
+      return { c, left, scoreAfter, verdictAfter };
+    });
+    const best = outcomes.reduce((a, b) =>
+      (VERDICT_RANK[b.verdictAfter] - VERDICT_RANK[a.verdictAfter] || b.scoreAfter - a.scoreAfter || points(b.c.group) - points(a.c.group)) > 0 ? b : a,
+    );
+    steps.push({ issueKeys: best.c.keys, fix: describeFix(best.c.keys, best.c.group, best.c.gate), scoreAfter: best.scoreAfter, verdictAfter: best.verdictAfter });
+    remaining = best.left;
+    if (best.c.gate) gateOpen = false;
+    candidates.splice(candidates.indexOf(best.c), 1);
+  }
+  return steps;
+}
+
+/** The assignees of the issues in the findings, most points at stake first. Grouped by account, never by name. */
+function whoToChase(risks: Risk[]): Chase[] {
   const groups = new Map<string, Chase>();
-  for (const { issueKey } of findings) {
-    const issue = issueKey ? byKey.get(issueKey) : undefined;
-    if (!issue) continue;
-    const id = issue.assignee?.accountId ?? '';
-    const group = groups.get(id) ?? { assignee: issue.assignee, issueKeys: [] };
-    if (!group.issueKeys.includes(issue.key)) group.issueKeys.push(issue.key);
+  for (const risk of risks) {
+    if (!risk.issueKey) continue;
+    const id = risk.assignee?.accountId ?? '';
+    const group = groups.get(id) ?? { assignee: risk.assignee, issueKeys: [], points: 0 };
+    group.issueKeys.push(risk.issueKey);
+    group.points += risk.points;
     groups.set(id, group);
   }
-  return [...groups.values()].sort((a, b) => b.issueKeys.length - a.issueKeys.length);
+  return [...groups.values()].sort((a, b) => b.points - a.points || b.issueKeys.length - a.issueKeys.length);
 }
 
 export function evaluateRelease({ version, issues, dev, hasReleaseDocs, now }: EngineInput): ConfidenceResult {
@@ -257,7 +357,7 @@ export function evaluateRelease({ version, issues, dev, hasReleaseDocs, now }: E
   if (hasReleaseDocs === null) {
     skips.push(skipped('no-release-docs', ["the version's related work could not be read"]));
   } else if (!hasReleaseDocs) {
-    all.push(finding('no-release-docs', null, `Version ${version.name} has no release notes or docs page linked.`, version.link));
+    all.push(finding('no-release-docs', null, `no release notes or docs page linked to ${version.name}`, version.link));
   }
 
   const enabled = ({ id }: { id: RuleId }) => !CONFIG.disabledRules.includes(id);
@@ -267,5 +367,6 @@ export function evaluateRelease({ version, issues, dev, hasReleaseDocs, now }: E
   const score = scoreFindings(findings);
   const gates = checkGates(issues);
   const verdict = gates.length ? 'No-go' : verdictFor(score);
-  return { score, verdict, gates, findings, notEvaluated, chase: whoToChase(findings, issues) };
+  const risks = toRisks(findings, issues);
+  return { score, verdict, gates, findings, notEvaluated, chase: whoToChase(risks), risks, pathToGo: toPathToGo(findings, gates) };
 }

@@ -1,5 +1,6 @@
 import { getAppContext } from '@forge/api';
 import { fetchDevContext, type Caller } from './dev';
+import { draftReleaseNotes } from './engine/notes';
 import { evaluateRelease } from './engine/rules';
 import { fetchRelease, hasReleaseDocs, UserFacingError } from './jira';
 
@@ -32,7 +33,7 @@ async function relayErrors<T>(run: () => Promise<T>) {
 export const getReleaseIssues = (payload: ReleasePayload) =>
   relayErrors(async () => {
     const { projectKey, version, issues } = await fetchRelease(payload.projectKey, payload.versionName);
-    return { projectKey, version, issueCount: issues.length, issues };
+    return { projectKey, version, issueCount: issues.length, issues, releaseNotesDraft: draftReleaseNotes(issues) };
   });
 
 export const getDevContext = (payload: ReleasePayload, context?: InvocationContext) =>

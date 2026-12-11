@@ -43,6 +43,29 @@ export interface Person {
 export interface Chase {
   assignee: Person | null; // null = these issues are unassigned
   issueKeys: string[];
+  /** Points those issues cost the release. */
+  points: number;
+}
+
+/** All findings for one issue, as one line. issueKey null = the version itself. */
+export interface Risk {
+  issueKey: string | null;
+  link: string;
+  severity: Severity;
+  points: number;
+  /** For example "Highest bug, still In Progress; build failing on PR #10". */
+  text: string;
+  /** PRs with a URL from the source. A PR without one is only named in the text. */
+  prs: { number: string | null; url: string }[];
+  assignee: Person | null;
+}
+
+/** One fix on the way to Go, in the order that recovers the most. */
+export interface Step {
+  issueKeys: string[];
+  fix: string;
+  scoreAfter: number;
+  verdictAfter: Verdict;
 }
 
 export type Verdict = 'Go' | 'Caution' | 'No-go';
@@ -61,6 +84,9 @@ export interface ConfidenceResult {
   findings: Finding[];
   notEvaluated: NotEvaluated[];
   chase: Chase[];
+  risks: Risk[];
+  /** Fixes that would recover the most, until Go. Only covers checks that ran. */
+  pathToGo: Step[];
 }
 
 export interface ReleaseIssue {
