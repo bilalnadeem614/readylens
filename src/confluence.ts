@@ -14,6 +14,7 @@ interface PageList {
 
 interface PageResponse {
   id: string;
+  version?: { number?: number };
   _links?: { base?: string; webui?: string };
 }
 
@@ -75,23 +76,34 @@ async function makeFullWidth(pageId: string): Promise<void> {
 }
 
 /** Creates the page, or adds a new version to the page with the same title in that space. */
-export async function publishPage(spaceId: string, title: string, storage: string): Promise<{ url: string | null; created: boolean }> {
+export async function publishPage(
+  spaceId: string,
+  title: string,
+  storage: string,
+): Promise<{ url: string | null; created: boolean; version: number | null; previousVersion: number | null }> {
   if (!/^\d+$/.test(spaceId)) throw new UserFacingError('INVALID_SPACE', 'Choose a Confluence space first.');
   const query = new URLSearchParams({ 'space-id': spaceId, title, status: 'current', limit: '1' });
   const found = await call<PageList>(route`/wiki/api/v2/pages?${query}`);
   const existing = found.results?.[0];
   const body = { representation: 'storage', value: storage };
+  const previousVersion = existing ? (existing.version?.number ?? 1) : null;
   const page = existing
     ? await call<PageResponse>(route`/wiki/api/v2/pages/${existing.id}`, 'PUT', {
         id: existing.id,
         status: 'current',
         title,
         body,
-        version: { number: (existing.version?.number ?? 1) + 1, message: 'Updated by ReadyLens' },
+        version: { number: (previousVersion ?? 1) + 1, message: 'Updated by ReadyLens' },
       })
     : await call<PageResponse>(route`/wiki/api/v2/pages`, 'POST', { spaceId, status: 'current', title, body });
   await makeFullWidth(page.id);
   // Both parts come from Confluence's own response.
   const base = page._links?.base ?? found._links?.base;
-  return { url: base && page._links?.webui ? `${base}${page._links.webui}` : null, created: !existing };
+  return {
+    url: base && page._links?.webui ? `${base}${page._links.webui}` : null,
+    created: !existing,
+    // The version Confluence reports for the saved page.
+    version: page.version?.number ?? null,
+    previousVersion,
+  };
 }

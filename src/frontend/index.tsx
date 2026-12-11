@@ -35,7 +35,7 @@ type Readiness = {
   notes: ReleaseNotesDraft;
 };
 type Space = { id: string; key: string; name: string };
-type Published = { title: string; url: string | null; created: boolean };
+type Published = { title: string; url: string | null; created: boolean; version: number | null; previousVersion: number | null };
 type Option = { label: string; value: string };
 
 const AGENT = { type: 'forge', agentKey: 'readylens-agent', agentName: 'ReadyLens' } as const;
@@ -173,7 +173,12 @@ function Publish({ projectKey, versionName }: { projectKey: string; versionName:
         </SectionMessage>
       ) : null}
       {outcome && !failed(outcome) ? (
-        <SectionMessage appearance="success" title={outcome.created ? 'Report published' : 'Report updated with a new version'}>
+        <SectionMessage appearance="success" title={
+            outcome.created
+              ? 'Report published'
+              : `Report updated${outcome.version ? `: version ${outcome.previousVersion} → ${outcome.version}` : ' with a new version'}`
+          }
+        >
           <Text>
             {outcome.url ? (
               <Link href={outcome.url} openNewTab>

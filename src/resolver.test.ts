@@ -71,7 +71,7 @@ beforeEach(() => {
     if (value.includes('/properties')) return reply(200, {});
     if (value.startsWith('/wiki/api/v2/pages?')) return reply(200, { results: existingPage ? [existingPage] : [], _links: { base: 'https://x/wiki' } });
     const body = JSON.parse(init?.body ?? '{}');
-    return reply(200, { id: body.id ?? '900', _links: { base: 'https://x/wiki', webui: `/spaces/ENG/pages/${body.id ?? '900'}` } });
+    return reply(200, { id: body.id ?? '900', version: { number: body.version?.number ?? 1 }, _links: { base: 'https://x/wiki', webui: `/spaces/ENG/pages/${body.id ?? '900'}` } });
   });
 });
 
@@ -122,7 +122,7 @@ it('creates the report page when none exists, and links to it from Confluence’
   vi.useFakeTimers({ now: new Date('2026-12-11T12:00:00Z'), toFake: ['Date'] });
   const r = await pageFunctions.publishReport({ versionName: 'v2.4', spaceId: '100' }, context);
   vi.useRealTimers();
-  expect(r).toEqual({ title: 'Release readiness: v2.4: 2026-12-11', url: 'https://x/wiki/spaces/ENG/pages/900', created: true, note: null });
+  expect(r).toEqual({ title: 'Release readiness: v2.4: 2026-12-11', url: 'https://x/wiki/spaces/ENG/pages/900', created: true, version: 1, previousVersion: null, note: null });
   const [path, init] = pageCall();
   expect([path.value, init.method]).toEqual(['/wiki/api/v2/pages', 'POST']);
   expect(propertyCalls()).toEqual([
@@ -143,7 +143,7 @@ it('adds a new version to an existing page instead of making a duplicate', async
     'content-appearance-draft': { id: 'p2', value: 'full-width', version: { number: 1 } },
   };
   const r = await pageFunctions.publishReport({ versionName: 'v2.4', spaceId: '100' }, context);
-  expect(r).toMatchObject({ url: 'https://x/wiki/spaces/ENG/pages/555', created: false });
+  expect(r).toMatchObject({ url: 'https://x/wiki/spaces/ENG/pages/555', created: false, previousVersion: 3, version: 4 });
   const [path, init] = pageCall();
   expect([path.value, init.method]).toEqual(['/wiki/api/v2/pages/555', 'PUT']);
   expect(JSON.parse(init.body)).toMatchObject({ id: '555', status: 'current', version: { number: 4 } });
