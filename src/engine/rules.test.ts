@@ -344,3 +344,32 @@ describe('whole releases', () => {
     expect(run({ ...release([...clean, demo[4], demo[6]]), hasReleaseDocs: false })).toMatchObject({ score: 92, verdict: 'Go' });
   });
 });
+
+describe('summary for MCP clients', async () => {
+  const { buildSummary } = await import('./summary');
+  const { nextVersion } = await import('../jira');
+
+  it('caps risks at 7 and path at 3, and marks a partly checked release as provisional', () => {
+    const issues = Array.from({ length: 9 }, (_, i) => issue({ key: `READY-${i + 1}`, link: `https://x/browse/READY-${i + 1}` }));
+    const r = run({ issues, dev: Object.fromEntries(issues.map((i) => [i.key, dev({ hasCode: false, latestBuild: 'unknown' })])), hasReleaseDocs: null });
+    const text = buildSummary(r, { name: 'v2.4', releaseDate: null, released: false, link: '' });
+    expect(text.split('\n')[0]).toBe(`${r.verdict === 'Go' ? '🟢 Go' : r.verdict === 'Caution' ? '🟡 Caution' : '🔴 No-go'} · ${r.score}/100 · v2.4 (no release date) · provisional: some checks were skipped`);
+    expect(text).toContain('- and 2 more');
+    expect(text.match(/^- \[READY-/gm)).toHaveLength(7);
+    expect(text).not.toContain('**Gates**');
+  });
+
+  it('says so when no risks were found', () => {
+    expect(buildSummary(run(), { name: 'v2.4', releaseDate: '2026-12-31', released: false, link: '' })).toBe(
+      '🟢 Go · 100/100 · v2.4 (release date 2026-12-31)\n\n**Top risks**\n- The checks that ran found no risks.',
+    );
+  });
+
+  it('picks the next release date still ahead, else the first version', () => {
+    const v = (name: string, releaseDate: string | null) => ({ name, releaseDate });
+    const now = new Date('2026-12-11T12:00:00Z');
+    expect(nextVersion([v('a', '2026-10-01'), v('b', '2026-12-11'), v('c', null)], now)?.name).toBe('b');
+    expect(nextVersion([v('a', '2026-10-01'), v('c', null)], now)?.name).toBe('a');
+    expect(nextVersion([], now)).toBeUndefined();
+  });
+});

@@ -6,7 +6,16 @@ import { fetchDevSignals, type DevSignals } from './jira';
 export interface Caller {
   cloudId: string | null;
   accountId: string | null;
+  /** Skip the cache, for an explicit refresh. */
+  fresh?: boolean;
 }
+
+/** Shared by one run's workers: once Teamwork Graph reports an outage, the rest of the run stops calling it. */
+interface Run {
+  deadline: number;
+  outage: boolean;
+}
+const OUTAGE = /temporarily unavailable/i;
 
 type Artifact =
   | { __typename: 'ExternalPullRequest'; displayId?: string | null; title?: string | null; url?: string | null; status?: string | null; reviewers?: ({ approvalStatus?: string | null } | null)[] | null }
@@ -93,7 +102,8 @@ function usable(body: GraphResponse, field: 'prs' | 'artifacts'): Connection | n
   return failed ? null : (body.data?.[field] ?? null);
 }
 
-async function fetchPage(id: string, after: string | null, deadline: number) {
+async function fetchPage(id: string, after: string | null, run: Run) {
+  const { deadline } = run;
   const firstPage = after === null;
   for (let attempt = 1; ; attempt++) {
     let failure: string;
@@ -120,6 +130,7 @@ async function fetchPage(id: string, after: string | null, deadline: number) {
     const wait = 300 * 2 ** (attempt - 1);
     if (attempt >= MAX_ATTEMPTS || !TRANSIENT.test(failure) || Date.now() + wait >= deadline) {
       console.error(`Teamwork Graph failed for ${id}: ${failure.slice(0, 300)}`);
+      if (OUTAGE.test(failure)) run.outage = true;
       return page?.prs || page?.artifacts ? page : null;
     }
     await sleep(wait);
@@ -130,13 +141,14 @@ const nodes = (c: Connection | null) => (c?.edges ?? []).flatMap((e) => (e?.node
 const allReadable = (c: Connection | null) => c !== null && (c.edges ?? []).every((e) => e?.node);
 
 /** Everything readable that is linked to one issue, or null if nothing could be read. */
-async function fetchArtifacts(issueId: string, caller: Caller, deadline: number): Promise<GraphData | null> {
+async function fetchArtifacts(issueId: string, caller: Caller, run: Run): Promise<GraphData | null> {
   const id = `ari:cloud:jira:${caller.cloudId}:issue/${issueId}`;
   const cacheKey = `${caller.accountId}|${id}`;
-  const cached = caller.accountId ? cache.get(cacheKey) : undefined;
+  const cached = caller.accountId && !caller.fresh ? cache.get(cacheKey) : undefined;
   if (cached && Date.now() - cached.at < CACHE_MS) return cached.data;
+  if (run.outage) return null;
 
-  const first = await fetchPage(id, null, deadline);
+  const first = await fetchPage(id, null, run);
   if (!first) return null;
   const data: GraphData = {
     artifacts: [...nodes(first.prs), ...nodes(first.artifacts)],
@@ -146,7 +158,7 @@ async function fetchArtifacts(issueId: string, caller: Caller, deadline: number)
   let info = first.artifacts?.pageInfo;
   for (let i = 1; info?.hasNextPage; i++) {
     const after = info.endCursor;
-    const page = after && i < MAX_PAGES && Date.now() < deadline ? await fetchPage(id, after, deadline) : null;
+    const page = after && i < MAX_PAGES && Date.now() < run.deadline ? await fetchPage(id, after, run) : null;
     if (!page?.artifacts) {
       data.buildsComplete = false;
       break;
@@ -288,18 +300,20 @@ async function logAsApp(issueId: string, cloudId: string, deadline: number): Pro
 export async function fetchDevContext(issues: ReleaseIssue[], versionId: string, caller: Caller): Promise<Record<string, DevContext>> {
   const started = Date.now();
   const deadline = started + BUDGET_MS;
+  const run: Run = { deadline, outage: false };
   const graph: Record<string, GraphData | null> = {};
   const queue = caller.cloudId ? [...issues] : [];
   if (!caller.cloudId) console.error('No cloud ID in the invocation context, so Teamwork Graph was skipped');
   const worker = async () => {
     for (let issue = queue.shift(); issue; issue = queue.shift()) {
-      graph[issue.key] = await fetchArtifacts(issue.id, caller, deadline);
+      graph[issue.key] = await fetchArtifacts(issue.id, caller, run);
     }
   };
   const [signals] = await Promise.all([fetchDevSignals(versionId), ...Array.from({ length: CONCURRENCY }, worker)]);
   const dev = combine(issues, graph, signals);
   const hidden = issues.find((i) => signals.code?.has(i.key) && !graph[i.key]?.prsComplete) ?? issues.find((i) => signals.code?.has(i.key) && !dev[i.key]?.pullRequests.length);
-  if (hidden && caller.cloudId && isDevelopment()) await logAsApp(hidden.id, caller.cloudId, Math.min(deadline, Date.now() + 3000));
+  if (run.outage) console.error('Teamwork Graph outage: stopped calling it for the rest of this run');
+  if (hidden && !run.outage && caller.cloudId && isDevelopment()) await logAsApp(hidden.id, caller.cloudId, Math.min(deadline, Date.now() + 3000));
   const count = (source: DevContext['source']) => Object.values(dev).filter((d) => d.source === source).length;
   console.log(
     `dev-context ms=${Date.now() - started} graph=${count('teamwork-graph')} jira=${count('jira-dev-jql')} unknown=${issues.length - Object.keys(dev).length} prs=${Object.values(dev).reduce((n, d) => n + d.pullRequests.length, 0)}`,

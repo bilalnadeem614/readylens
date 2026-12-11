@@ -24,6 +24,14 @@ modules:
           - compute-confidence
           - get-release-issues
           - get-dev-context
+  rovo:mcp:
+    - key: readylens-mcp
+      name: ReadyLens
+      tools:
+        - compute-confidence
+        - get-release-issues
+        - get-dev-context
+        - publish-readiness-report
   jira:projectPage:
     - key: readylens-project-page
       resource: project-page
@@ -32,60 +40,87 @@ modules:
       render: native
       title: ReadyLens
   action:
-    - key: get-release-issues
-      name: Get release issues
-      function: get-release-issues-fn
-      actionVerb: GET
-      description: |
-        Lists every Jira issue in a release (fix version): key, summary, status, type, priority,
-        assignee, updated and link. Use it to list issues and to draft release notes, not to judge readiness.
-      inputs:
-        projectKey:
-          title: Project key
-          type: string
-          required: true
-          description: The Jira project key, for example READY
-        versionName:
-          title: Fix version name
-          type: string
-          required: true
-          description: The release (fix version) name, for example v2.4
-    - key: get-dev-context
-      name: Get development context
-      function: get-dev-context-fn
-      actionVerb: GET
-      description: |
-        Lists the pull requests, approvals and latest build status linked to each issue in a Jira release
-        (fix version). Use it for questions about PRs or builds, not to judge readiness.
-      inputs:
-        projectKey:
-          title: Project key
-          type: string
-          required: true
-          description: The Jira project key, for example READY
-        versionName:
-          title: Fix version name
-          type: string
-          required: true
-          description: The release (fix version) name, for example v2.4
     - key: compute-confidence
       name: Compute release confidence
       function: compute-confidence-fn
       actionVerb: GET
       description: |
-        Runs fixed risk checks on a Jira release (fix version). Returns score, verdict, gates, one risk line
-        per issue, the path to Go, who to chase and checks not evaluated. Use before any answer about readiness.
+        Is a Jira release ready to ship? Scores a fix version 0-100 with a Go/Caution/No-go verdict, gates,
+        ranked risks, path to Go, who to chase and skipped checks. Show its "summary" Markdown as is; links
+        come from Jira and GitHub.
       inputs:
         projectKey:
           title: Project key
           type: string
           required: true
-          description: The Jira project key, for example READY
+          description: Jira project key in capitals, not the project name. Example "READY".
         versionName:
           title: Fix version name
           type: string
+          required: false
+          description: Exact fix version (release) name, for example "v2.4". Leave empty for the next unreleased version.
+    - key: get-release-issues
+      name: Get release issues
+      function: get-release-issues-fn
+      actionVerb: GET
+      description: |
+        Lists every Jira issue in a fix version (key, summary, status, type, priority, assignee, link) plus
+        releaseNotesDraft: Done work as Features/Fixes/Improvements with warnings for unmerged PRs or
+        failing builds.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
           required: true
-          description: The release (fix version) name, for example v2.4
+          description: Jira project key in capitals, not the project name. Example "READY".
+        versionName:
+          title: Fix version name
+          type: string
+          required: false
+          description: Exact fix version (release) name, for example "v2.4". Leave empty for the next unreleased version.
+    - key: get-dev-context
+      name: Get development context
+      function: get-dev-context-fn
+      actionVerb: GET
+      description: |
+        Per issue in a Jira fix version: linked pull requests (number, title, URL, state, approvals) and
+        latest build status, from Teamwork Graph with a Jira fallback. For questions about PRs or builds,
+        not readiness.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: Jira project key in capitals, not the project name. Example "READY".
+        versionName:
+          title: Fix version name
+          type: string
+          required: false
+          description: Exact fix version (release) name, for example "v2.4". Leave empty for the next unreleased version.
+    - key: publish-readiness-report
+      name: Publish readiness report
+      function: publish-report-fn
+      actionVerb: UPDATE
+      description: |
+        Publishes the release readiness report and draft release notes to a Confluence space, titled
+        "Release readiness: <version>: <date>". Updates that page if it exists. Returns the page URL. Only
+        when the user asks to publish.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: Jira project key in capitals, not the project name. Example "READY".
+        versionName:
+          title: Fix version name
+          type: string
+          required: false
+          description: Exact fix version (release) name, for example "v2.4". Leave empty for the next unreleased version.
+        spaceKey:
+          title: Confluence space key
+          type: string
+          required: true
+          description: Key of the Confluence space to publish to, for example "ENG". Ask the user if unknown.
   function:
     - key: get-release-issues-fn
       handler: index.getReleaseIssues
@@ -95,6 +130,8 @@ modules:
       handler: index.computeConfidence
     - key: page-resolver-fn
       handler: resolver.handler
+    - key: publish-report-fn
+      handler: index.publishReadinessReport
 resources:
   - key: agent-prompt
     path: resources/prompts

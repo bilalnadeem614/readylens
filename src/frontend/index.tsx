@@ -19,7 +19,7 @@ import ForgeReconciler, {
   User,
   xcss,
 } from '@forge/react';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { ReleaseNotesDraft } from '../engine/notes';
 import type { ConfidenceResult, ReleaseVersion, Severity, Verdict } from '../engine/types';
 
@@ -42,10 +42,12 @@ const AGENT = { type: 'forge', agentKey: 'readylens-agent', agentName: 'ReadyLen
 const EMOJI: Record<Verdict, string> = { Go: '🟢', Caution: '🟡', 'No-go': '🔴' };
 const SEVERITY: Record<Severity, 'removed' | 'moved' | 'default'> = { high: 'removed', medium: 'moved', low: 'default' };
 const VERDICT: Record<Verdict, 'removed' | 'moved' | 'success'> = { Go: 'success', Caution: 'moved', 'No-go': 'removed' };
+// Teamwork Graph outages have lasted about a minute, so the page tries again on its own.
+const RETRY_SECONDS = [5, 15, 30];
 const card = xcss({ padding: 'space.200', borderColor: 'color.border', borderWidth: 'border.width', borderStyle: 'solid', borderRadius: 'border.radius' });
 
 /** Calls a resolver. Expected failures come back as { error }, anything else is thrown and shown the same way. */
-async function call<T>(name: string, payload?: Record<string, string>): Promise<T | Failure> {
+async function call<T>(name: string, payload?: Record<string, string | boolean>): Promise<T | Failure> {
   try {
     return (await invoke(name, payload)) as T | Failure;
   } catch (e) {
@@ -188,7 +190,7 @@ function Publish({ projectKey, versionName }: { projectKey: string; versionName:
   );
 }
 
-function Report({ data }: { data: Readiness }) {
+function Report({ data, retryIn }: { data: Readiness; retryIn: number | null }) {
   const { result } = data;
   return (
     <Stack space="space.200">
@@ -201,7 +203,11 @@ function Report({ data }: { data: Readiness }) {
       ) : null}
       {data.teamworkGraphIssues === 0 ? (
         <SectionMessage appearance="warning" title="Teamwork Graph returned no development data">
-          <Text>ReadyLens used Jira's development fields instead, so PR details and approvals aren't checked. Refresh in a few minutes.</Text>
+          <Text>
+            {`ReadyLens used Jira's development fields instead, so PR details and approvals aren't checked. ${
+              retryIn !== null ? `Trying Teamwork Graph again in ${retryIn} s…` : 'Refresh in a minute to try again.'
+            }`}
+          </Text>
         </SectionMessage>
       ) : null}
       <Section title="Top risks">
@@ -259,12 +265,32 @@ function App() {
     rovo.isEnabled().then(setRovoEnabled, () => setRovoEnabled(false));
   }, []);
 
-  const load = (versionName: string) => {
-    setReadiness(null);
-    call<Readiness>('getReadiness', { versionName }).then(setReadiness);
+  const [retryIn, setRetryIn] = useState<number | null>(null);
+  const run = useRef(0); // Ignores answers and retries from an earlier load.
+
+  /** fresh skips the server's cache. A retry keeps the current result on screen until the new one arrives. */
+  const load = (versionName: string, fresh: boolean, attempt = 0) => {
+    const id = attempt ? run.current : ++run.current;
+    if (!attempt) setReadiness(null);
+    setRetryIn(null);
+    call<Readiness>('getReadiness', { versionName, fresh }).then((r) => {
+      if (id !== run.current) return;
+      setReadiness(r);
+      if (failed(r) || r.teamworkGraphIssues > 0 || attempt >= RETRY_SECONDS.length) return;
+      let left = RETRY_SECONDS[attempt];
+      setRetryIn(left);
+      const tick = setInterval(() => {
+        if (id !== run.current) return clearInterval(tick);
+        left -= 1;
+        setRetryIn(left);
+        if (left > 0) return;
+        clearInterval(tick);
+        load(versionName, true, attempt + 1);
+      }, 1000);
+    });
   };
   useEffect(() => {
-    if (selected) load(selected);
+    if (selected) load(selected, false);
   }, [selected]);
 
   if (!versions) return <Spinner label="Loading versions" />;
@@ -296,7 +322,7 @@ function App() {
           />
         </Box>
         <Inline space="space.100">
-          <Button onClick={() => selected && load(selected)} isDisabled={!readiness}>
+          <Button onClick={() => selected && load(selected, true)} isDisabled={!readiness}>
             Refresh
           </Button>
           {rovoEnabled ? (
@@ -315,7 +341,7 @@ function App() {
       {readiness && !failed(readiness) ? (
         <Stack space="space.300">
           <Verdict data={readiness} />
-          <Report data={readiness} />
+          <Report data={readiness} retryIn={retryIn} />
           <Publish projectKey={readiness.projectKey} versionName={readiness.version.name} />
         </Stack>
       ) : null}

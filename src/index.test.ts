@@ -218,6 +218,23 @@ it('caches per user, never across users', async () => {
   expect(requestTeamworkGraph).toHaveBeenCalledTimes(2);
 });
 
+it('skips the cache when asked for fresh data', async () => {
+  graph = { 1: [graphPr(1, 'OPEN')] };
+  const { assess } = await import('./index');
+  await assess('READY', 'v2.4', { accountId: 'user-1', cloudId: 'cloud-1' });
+  await assess('READY', 'v2.4', { accountId: 'user-1', cloudId: 'cloud-1', fresh: true });
+  expect(requestTeamworkGraph).toHaveBeenCalledTimes(2);
+});
+
+it('stops calling Teamwork Graph for the rest of the run once it reports an outage', async () => {
+  pages = { first: { issues: Array.from({ length: 18 }, (_, i) => raw(`READY-${i + 1}`)) } };
+  requestTeamworkGraph.mockImplementation(async () => graphReply({ errors: [{ message: 'Permission checks are temporarily unavailable. Please retry after a short delay.' }] }));
+  const r = await getDevContext(input, context);
+  // 6 workers, 3 attempts each, then the rest fall back to Jira without calling.
+  expect(requestTeamworkGraph.mock.calls.length).toBeLessThanOrEqual(18);
+  expect('issues' in r && r.issues.some((i) => i.dev?.source === 'teamwork-graph')).toBe(false);
+}, 15_000);
+
 it('cites the PR in compute-confidence findings', async () => {
   graph = { 1: [graphPr(1, 'OPEN'), graphBuild(1, 'SUCCESSFUL')] };
   expect(await computeConfidence(input, context)).toMatchObject({

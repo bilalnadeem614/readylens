@@ -17,6 +17,8 @@ export interface Release {
   version: ReleaseVersion;
   versionId: string;
   issues: ReleaseIssue[];
+  /** Set when no version was named and the next one was picked, for example "No version given, so used v2.4…". */
+  note: string | null;
 }
 
 interface JiraVersion {
@@ -95,6 +97,12 @@ export async function listUnreleasedVersions(projectKeyInput?: string): Promise<
     .sort((a, b) => (a.releaseDate ?? '9999').localeCompare(b.releaseDate ?? '9999'));
 }
 
+/** The next unreleased version by release date: the first one still ahead, else the first in the list. */
+export function nextVersion<T extends { releaseDate: string | null }>(versions: T[], now = new Date()): T | undefined {
+  const today = now.toISOString().slice(0, 10);
+  return versions.find((v) => v.releaseDate && v.releaseDate >= today) ?? versions[0];
+}
+
 async function findVersion(projectKey: string, versionName: string): Promise<JiraVersion> {
   const versions = await projectVersions(projectKey);
   const match =
@@ -129,8 +137,14 @@ function statusCategory(key: string | undefined): ReleaseIssue['statusCategory']
 
 export async function fetchRelease(projectKeyInput?: string, versionNameInput?: string): Promise<Release> {
   const projectKey = projectKeyFrom(projectKeyInput);
-  const versionName = versionNameInput?.trim() ?? '';
-  if (!versionName) throw new UserFacingError('MISSING_INPUT', 'Both a project key and a fix version name are needed.');
+  let versionName = versionNameInput?.trim() ?? '';
+  let note: string | null = null;
+  if (!versionName) {
+    const next = nextVersion(await listUnreleasedVersions(projectKey));
+    if (!next) throw new UserFacingError('NO_UNRELEASED_VERSION', `Project ${projectKey} has no unreleased versions. Name a version to check.`);
+    versionName = next.name;
+    note = `No version was given, so ReadyLens used the next unreleased version, ${next.name}${next.releaseDate ? ` (release date ${next.releaseDate})` : ''}.`;
+  }
 
   const version = await findVersion(projectKey, versionName);
   const [rawIssues, server] = await Promise.all([
@@ -141,6 +155,7 @@ export async function fetchRelease(projectKeyInput?: string, versionNameInput?: 
 
   return {
     projectKey,
+    note,
     versionId: version.id,
     version: {
       name: version.name,

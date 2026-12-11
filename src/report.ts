@@ -1,4 +1,5 @@
 import type { ReleaseNotesDraft } from './engine/notes';
+import { isProvisional } from './engine/summary';
 import type { ConfidenceResult, ReleaseIssue, ReleaseVersion } from './engine/types';
 
 export interface ReportInput {
@@ -23,8 +24,6 @@ const macro = (name: 'warning' | 'info', body: string) => `<ac:structured-macro 
 
 export const reportTitle = (version: ReleaseVersion, now: Date) => `Release readiness: ${version.name}: ${now.toISOString().slice(0, 10)}`;
 
-/** True when some checks were skipped and no gate already decided the verdict. */
-export const isProvisional = (result: ConfidenceResult) => result.notEvaluated.length > 0 && result.gates.length === 0;
 
 /** The report as Confluence storage format. Pure, so it can be tested. */
 export function buildReport({ projectKey, version, issues, result, notes, now }: ReportInput): string {

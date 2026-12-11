@@ -1,13 +1,12 @@
 import Resolver from '@forge/resolver';
-import { listSpaces, publishPage } from './confluence';
-import { assess, callerFrom, relayErrors, type InvocationContext } from './index';
-import { listUnreleasedVersions } from './jira';
-import { buildReport, reportTitle } from './report';
+import { listSpaces } from './confluence';
+import { assess, callerFrom, publishReadiness, relayErrors, type InvocationContext } from './index';
+import { listUnreleasedVersions, nextVersion } from './jira';
 
 export interface PageContext extends InvocationContext {
   extension?: { project?: { key?: string } };
 }
-type Payload = { versionName?: string; spaceId?: string } | undefined;
+type Payload = { versionName?: string; spaceId?: string; fresh?: boolean } | undefined;
 
 // The project comes from where the page is open, never from the page's payload.
 const projectOf = (context: PageContext) => context.extension?.project?.key;
@@ -17,14 +16,15 @@ export const pageFunctions = {
   getVersions: (_: Payload, context: PageContext) =>
     relayErrors(async () => {
       const versions = await listUnreleasedVersions(projectOf(context));
-      const today = new Date().toISOString().slice(0, 10);
-      const next = versions.find((v) => v.releaseDate && v.releaseDate >= today) ?? versions[0];
-      return { projectKey: projectOf(context), versions, defaultVersion: next?.name ?? null };
+      return { projectKey: projectOf(context), versions, defaultVersion: nextVersion(versions)?.name ?? null };
     }),
 
   getReadiness: (payload: Payload, context: PageContext) =>
     relayErrors(async () => {
-      const { projectKey, version, issues, dev, result, notes } = await assess(projectOf(context), payload?.versionName, callerFrom(context));
+      const { projectKey, version, issues, dev, result, notes } = await assess(projectOf(context), payload?.versionName, {
+        ...callerFrom(context),
+        fresh: payload?.fresh === true,
+      });
       return {
         projectKey,
         version,
@@ -40,14 +40,7 @@ export const pageFunctions = {
   getSpaces: () => relayErrors(async () => ({ spaces: await listSpaces() })),
 
   publishReport: (payload: Payload, context: PageContext) =>
-    relayErrors(async () => {
-      // Recomputed, so the page holds the data at the time of publishing.
-      const report = await assess(projectOf(context), payload?.versionName, callerFrom(context));
-      const now = new Date();
-      const title = reportTitle(report.version, now);
-      const page = await publishPage(String(payload?.spaceId ?? ''), title, buildReport({ ...report, now }));
-      return { title, ...page };
-    }),
+    relayErrors(() => publishReadiness(projectOf(context), payload?.versionName, String(payload?.spaceId ?? ''), callerFrom(context))),
 };
 
 const resolver = new Resolver();

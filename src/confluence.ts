@@ -37,6 +37,16 @@ async function call<T>(path: Route, method = 'GET', body?: unknown): Promise<T> 
   return (await res.json()) as T;
 }
 
+/** A space's ID from its key, for example ENG or ~123abc for a personal space. */
+export async function spaceIdForKey(keyInput?: string): Promise<string> {
+  const key = keyInput?.trim() ?? '';
+  if (!/^~?[A-Za-z0-9_-]+$/.test(key)) throw new UserFacingError('INVALID_SPACE', 'Give the key of a Confluence space, for example ENG.');
+  const body = await call<{ results?: Space[] }>(route`/wiki/api/v2/spaces?${new URLSearchParams({ keys: key, limit: '1' })}`);
+  const space = body.results?.[0];
+  if (!space) throw new UserFacingError('SPACE_NOT_FOUND', `Confluence space ${key} does not exist, or you don't have permission to view it.`);
+  return space.id;
+}
+
 export async function listSpaces(): Promise<Space[]> {
   const body = await call<{ results?: Space[] }>(route`/wiki/api/v2/spaces?status=current&sort=name&limit=250`);
   return (body.results ?? []).map(({ id, key, name }) => ({ id, key, name }));

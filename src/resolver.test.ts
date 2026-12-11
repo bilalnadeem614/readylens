@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { requestJira, requestTeamworkGraph, requestConfluence } = vi.hoisted(() => ({
   requestJira: vi.fn(),
@@ -12,6 +12,7 @@ vi.mock('@forge/api', async (original) => ({
 }));
 
 import { clearDevCache } from './dev';
+import { computeConfidence, publishReadinessReport } from './index';
 import { pageFunctions } from './resolver';
 
 const reply = (status: number, body: unknown) => ({ ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) });
@@ -121,7 +122,7 @@ it('creates the report page when none exists, and links to it from Confluence’
   vi.useFakeTimers({ now: new Date('2026-12-11T12:00:00Z'), toFake: ['Date'] });
   const r = await pageFunctions.publishReport({ versionName: 'v2.4', spaceId: '100' }, context);
   vi.useRealTimers();
-  expect(r).toEqual({ title: 'Release readiness: v2.4: 2026-12-11', url: 'https://x/wiki/spaces/ENG/pages/900', created: true });
+  expect(r).toEqual({ title: 'Release readiness: v2.4: 2026-12-11', url: 'https://x/wiki/spaces/ENG/pages/900', created: true, note: null });
   const [path, init] = pageCall();
   expect([path.value, init.method]).toEqual(['/wiki/api/v2/pages', 'POST']);
   expect(propertyCalls()).toEqual([
@@ -163,4 +164,39 @@ it('refuses a missing space, and relays Confluence permission errors', async () 
 
 it('lists spaces', async () => {
   expect(await pageFunctions.getSpaces()).toEqual({ spaces: [{ id: '100', key: 'ENG', name: 'Engineering' }] });
+});
+
+describe('MCP tools', () => {
+  const mcp = { principal: { accountId: 'user-1' }, installContext: 'ari:cloud:jira::site/cloud-1' };
+
+  it('defaults to the next unreleased version and says so', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-11T12:00:00Z'), toFake: ['Date'] });
+    const r = await computeConfidence({ projectKey: 'READY' }, mcp);
+    vi.useRealTimers();
+    expect(r).toMatchObject({
+      note: 'No version was given, so ReadyLens used the next unreleased version, v2.4 (release date 2026-12-15).',
+      version: { name: 'v2.4' },
+    });
+    versions = [{ id: '1', name: 'v2.3', projectId: 7, released: true }];
+    expect(await computeConfidence({ projectKey: 'READY' }, mcp)).toMatchObject({ error: { code: 'NO_UNRELEASED_VERSION' } });
+  });
+
+  it('returns a ready-to-show Markdown summary built from the result', async () => {
+    const r = await computeConfidence({ projectKey: 'READY', versionName: 'v2.4' }, mcp);
+    if (!('summary' in r)) throw new Error('no summary');
+    expect(r.note).toBeNull();
+    expect(r.summary.split('\n')[0]).toBe(`🔴 No-go · ${r.score}/100 · v2.4 (release date 2026-12-15)`);
+    expect(r.summary).toContain(`**Gates**\n- ${r.gates[0].reason}`);
+    expect(r.summary).toContain(`- ${r.risks[0].line}`);
+    expect(r.summary).toContain('- Unassigned: [READY-2](https://x/browse/READY-2) (needs an owner)');
+    for (const url of r.summary.match(/https?:[^)\s]+/g) ?? []) expect(url.startsWith('https://x/')).toBe(true);
+  });
+
+  it('publishes the report to a space named by key, reusing the page publish', async () => {
+    const r = await publishReadinessReport({ projectKey: 'READY', versionName: 'v2.4', spaceKey: 'ENG' }, mcp);
+    expect(r).toMatchObject({ url: 'https://x/wiki/spaces/ENG/pages/900', created: true });
+    expect(requestConfluence.mock.calls[0][0].value).toBe('/wiki/api/v2/spaces?keys=ENG&limit=1');
+    expect(JSON.parse(pageCall()[1].body)).toMatchObject({ spaceId: '100' });
+    expect(await publishReadinessReport({ projectKey: 'READY', versionName: 'v2.4', spaceKey: 'bad key' }, mcp)).toMatchObject({ error: { code: 'INVALID_SPACE' } });
+  });
 });
