@@ -8,7 +8,7 @@ const issue = (over: Partial<ReleaseIssue> = {}): ReleaseIssue => ({
 });
 const open = (over: Partial<ReleaseIssue> = {}) => issue({ status: 'In Progress', statusCategory: 'In Progress', ...over });
 const pr = (over: Partial<PullRequest> = {}): PullRequest => ({
-  number: '1', title: 'PR', url: 'https://x/pr/1', state: 'merged', approvals: 1, filesChanged: 5, ...over,
+  number: '1', title: 'PR', url: 'https://x/pr/1', repo: 'o/r', state: 'merged', approvals: 1, filesChanged: 5, ...over,
 });
 const dev = (over: Partial<DevContext> = {}): DevContext => ({
   source: 'teamwork-graph', hasCode: true, pullRequests: [pr()], prDetailsKnown: true, hasOpenPr: false,
@@ -30,7 +30,7 @@ afterEach(() => {
 });
 
 it('gives a clean release 100 / Go', () => {
-  expect(run()).toEqual({ score: 100, verdict: 'Go', gates: [], findings: [], notEvaluated: [] });
+  expect(run()).toEqual({ score: 100, verdict: 'Go', gates: [], findings: [], notEvaluated: [], chase: [] });
 });
 
 describe('rules', () => {
@@ -40,11 +40,16 @@ describe('rules', () => {
     expect(ids({ dev: withPrs(pr({ state: 'declined' })) })).toEqual([]);
     expect(run({ dev: withPrs(pr({ state: 'open' })) }).findings[0]).toMatchObject({
       detail: 'READY-1 is Done but PR #1 is still open. Latest build: passed.',
-      link: 'https://x/pr/1', pr: { number: '1', url: 'https://x/pr/1', state: 'open' }, build: 'passed',
+      link: 'https://x/pr/1', pr: { number: '1', title: 'PR', url: 'https://x/pr/1', repo: 'o/r', state: 'open' }, build: 'passed',
     });
     // Jira only says that an open PR exists, not which one.
     expect(ids({ dev: { 'READY-1': dev({ pullRequests: [], prDetailsKnown: false, hasOpenPr: true }) } })).toEqual(['done-pr-unmerged']);
     expect(ids({ issues: [open()], dev: withPrs(pr({ state: 'open' })) })).toEqual([]);
+  });
+
+  it('links to the issue, not a made-up PR URL, when the source gave none', () => {
+    const f = run({ dev: withPrs(pr({ state: 'open', url: null, repo: null })) }).findings[0];
+    expect(f).toMatchObject({ link: 'https://x/browse/READY-1', pr: { url: null, repo: null } });
   });
 
   it('failing-build, only when the latest build failed', () => {
@@ -74,10 +79,12 @@ describe('rules', () => {
     ).toEqual(['merged-no-approvals']);
   });
 
-  it('no-linked-code, only for story/bug/task', () => {
+  it('no-linked-code, only for Done stories, bugs and tasks', () => {
     const none = { 'READY-1': dev({ hasCode: false, pullRequests: [], latestBuild: 'unknown' }) };
     for (const type of ['Story', 'Bug', 'Task']) expect(ids({ issues: [issue({ type })], dev: none })).toEqual(['no-linked-code']);
     expect(ids({ issues: [issue({ type: 'Epic' })], dev: none })).toEqual([]);
+    expect(ids({ issues: [open()], dev: none })).toEqual([]);
+    expect(ids({ issues: [open({ status: 'To Do', statusCategory: 'To Do' })], dev: none })).toEqual([]);
   });
 
   it('not-started-near-release, within 3 days or overdue', () => {
@@ -115,11 +122,14 @@ describe('not evaluated', () => {
     ]);
   });
 
+  it('does not list Done-only rules as skipped for unfinished issues', () => {
+    expect(skippedIds({ issues: [open()], dev: {} })).toEqual(['failing-build', 'merged-no-approvals']);
+  });
+
   it('names the issues when only some lack dev data', () => {
     const r = run({ issues: [issue(), issue({ key: 'READY-2' })] });
     expect(r.notEvaluated).toHaveLength(4);
-    expect(r.notEvaluated[0].reason).toContain('READY-2');
-    expect(r.notEvaluated[0].reason).not.toContain('READY-1');
+    expect(r.notEvaluated[0]).toMatchObject({ issueKeys: ['READY-2'], summary: 'Unmerged PRs on Done issues: no development data available (1 issue)' });
   });
 
   it('reports only the PR facts that the source does not provide', () => {
@@ -131,6 +141,67 @@ describe('not evaluated', () => {
   it('skips the date rule without a release date, and docs when unreadable', () => {
     expect(skippedIds({ version: releaseOn(null) })).toEqual(['not-started-near-release']);
     expect(skippedIds({ hasReleaseDocs: null })).toEqual(['no-release-docs']);
+  });
+});
+
+describe('one line per check that was not evaluated', () => {
+  it('groups ten issues into a single approvals line', () => {
+    const keys = Array.from({ length: 10 }, (_, i) => `READY-${i + 1}`);
+    const r = run({
+      issues: keys.map((key) => issue({ key })),
+      dev: Object.fromEntries(keys.map((k) => [k, dev({ pullRequests: [], prDetailsKnown: false, hasOpenPr: false })])),
+    });
+    expect(r.notEvaluated).toEqual([{
+      id: 'merged-no-approvals', title: 'PR merged without approval', reason: 'not available from Teamwork Graph for this user',
+      summary: 'PR approvals: not available from Teamwork Graph for this user (10 issues with PRs)', issueKeys: keys,
+    }]);
+  });
+
+  it('merges different reasons for the same check', () => {
+    const r = run({
+      issues: [issue(), issue({ key: 'READY-2' })],
+      dev: { 'READY-1': dev({ latestBuild: 'pending' }), 'READY-2': dev({ latestBuild: 'unknown', pullRequests: [pr({ url: 'https://x/pr/2' })] }) },
+    });
+    expect(r.notEvaluated.map((n) => n.summary)).toEqual(['Build status: latest build still running; no build result in Jira or Teamwork Graph (2 issues)']);
+  });
+
+  it('writes version-level lines without a count', () => {
+    expect(run({ version: releaseOn(null), hasReleaseDocs: null }).notEvaluated.map((n) => n.summary)).toEqual([
+      'Unfinished work near the release date: the version has no release date',
+      "Release notes: the version's related work could not be read",
+    ]);
+  });
+});
+
+describe('who to chase', () => {
+  const person = (name: string, accountId: string) => ({ name, accountId, link: `https://x/jira/people/${accountId}` });
+  const alex = person('Alex Kim', 'acc-alex');
+  const sam = person('Sam Lee', 'acc-sam');
+
+  it("links each person to their own account, grouped by account and ranked by issues", () => {
+    const r = run({
+      issues: [
+        open({ key: 'READY-1', type: 'Bug', priority: 'Critical', assignee: sam }),
+        open({ key: 'READY-2', type: 'Bug', priority: 'Highest', assignee: alex }),
+        open({ key: 'READY-3', type: 'Bug', priority: 'Blocker', assignee: sam }),
+        open({ key: 'READY-4', type: 'Bug', priority: 'Critical', assignee: null }),
+        open({ key: 'READY-5', assignee: person('Alex Kim', 'acc-other-alex') }), // same name, different person
+      ],
+      dev: {},
+      hasReleaseDocs: false,
+    });
+    expect(r.chase).toEqual([
+      { assignee: sam, issueKeys: ['READY-1', 'READY-3'] },
+      { assignee: alex, issueKeys: ['READY-2'] },
+      { assignee: null, issueKeys: ['READY-4'] },
+    ]);
+    expect(new Set(r.chase.map((c) => c.assignee?.link)).size).toBe(3);
+  });
+
+  it('lists an issue once, however many findings it has', () => {
+    const r = run({ issues: [open({ type: 'Bug', priority: 'Critical', assignee: sam })], version: releaseOn('2026-12-11') });
+    expect(r.findings).toHaveLength(2);
+    expect(r.chase).toEqual([{ assignee: sam, issueKeys: ['READY-1'] }]);
   });
 });
 
@@ -153,8 +224,15 @@ describe('scoring', () => {
     expect(scoreFindings([...bugs, f('done-pr-unmerged', 15)])).toBe(45);
   });
 
-  it('never goes below 0', () => {
-    expect(scoreFindings([f('open-blocker-bug', 40), f('done-pr-unmerged', 40), f('large-pr', 40)])).toBe(0);
+  it('flattens out below 50 instead of hitting 0, without moving a verdict', () => {
+    // Split over rule types, so the cap per rule doesn't interfere.
+    const types = Object.keys(CONFIG.rules) as RuleId[];
+    const scoreOf = (total: number) => scoreFindings(types.map((id, i) => f(id, Math.max(0, Math.min(40, total - i * 40)))));
+    for (let total = 0; total <= 320; total++) {
+      expect(verdictFor(scoreOf(total))).toBe(verdictFor(Math.max(0, 100 - total)));
+      if (total > 0) expect(scoreOf(total)).toBeLessThanOrEqual(scoreOf(total - 1));
+    }
+    expect([50, 51, 75, 114, 154, 320].map(scoreOf)).toEqual([50, 49, 33, 21, 16, 7]);
   });
 
   it('maps scores to verdicts at the boundaries', () => {
@@ -219,12 +297,12 @@ describe('whole releases', () => {
       'merged-no-approvals READY-8', 'merged-no-approvals READY-10', 'no-linked-code READY-9', 'no-linked-code READY-14',
       'no-release-docs null',
     ]);
-    expect(r).toMatchObject({ score: 6, verdict: 'No-go', gates: [{ issueKeys: ['READY-19'] }] });
+    expect(r).toMatchObject({ score: 26, verdict: 'No-go', gates: [{ issueKeys: ['READY-19'] }] });
   });
 
   it('is still No-go on score alone, without the gated bug', () => {
     const r = run({ ...release(demo.filter(([n]) => n !== 19)), hasReleaseDocs: false });
-    expect(r).toMatchObject({ score: 41, verdict: 'No-go', gates: [] });
+    expect(r).toMatchObject({ score: 42, verdict: 'No-go', gates: [] });
   });
 
   it('puts a clean release in Go, even with small blemishes', () => {

@@ -15,6 +15,12 @@ src/dev.ts                       PRs, approvals and builds: Teamwork Graph, then
 src/engine/                      Pure rule engine (no Forge imports), unit tested
 ```
 
+## Scoring
+- Each finding deducts points (weights in `CONFIG`, `src/engine/rules.ts`). One rule type deducts at most 40.
+- Up to 50 points deducted, the score is `100 - deductions`. Beyond that it is `2500 / deductions`, rounded down, so bad releases
+  stay comparable instead of all scoring 0. Both formulas give 50 at the switch, so verdicts are unaffected.
+- Go is 80 or more, Caution 50 to 79, No-go below 50. An open Blocker, Critical or Highest bug forces No-go whatever the score.
+
 ## Prerequisites
 - Node.js `^22.23.4`, `^24.22.1` or `>=26.12.1` (required by Forge CLI 16)
 - Forge CLI: `npm install -g @forge/cli`

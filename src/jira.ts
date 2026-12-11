@@ -36,7 +36,7 @@ interface JiraIssue {
     status?: { name: string; statusCategory?: { key: string } };
     issuetype?: { name: string };
     priority?: { name: string } | null;
-    assignee?: { displayName: string } | null;
+    assignee?: { displayName: string; accountId: string } | null;
     updated?: string;
   };
 }
@@ -140,7 +140,10 @@ export async function fetchRelease(projectKeyInput?: string, versionNameInput?: 
       statusCategory: statusCategory(fields.status?.statusCategory?.key),
       type: fields.issuetype?.name ?? 'Unknown',
       priority: fields.priority?.name ?? null,
-      assignee: fields.assignee?.displayName ?? null,
+      // Each issue's own assignee. The agent links these, never the account of the person asking.
+      assignee: fields.assignee
+        ? { name: fields.assignee.displayName, accountId: fields.assignee.accountId, link: `${server.baseUrl}/jira/people/${encodeURIComponent(fields.assignee.accountId)}` }
+        : null,
       updated: fields.updated ?? '',
       link: `${server.baseUrl}/browse/${key}`,
     })),

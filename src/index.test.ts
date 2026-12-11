@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { requestJira, requestTeamworkGraph } = vi.hoisted(() => ({ requestJira: vi.fn(), requestTeamworkGraph: vi.fn() }));
 vi.mock('@forge/api', async (original) => ({
@@ -10,10 +10,10 @@ vi.mock('@forge/api', async (original) => ({
 import { clearDevCache } from './dev';
 import { computeConfidence, getDevContext, getReleaseIssues } from './index';
 
-const raw = (key: string, category = 'done', type = 'Story', priority = 'Medium') => ({
+const raw = (key: string, category = 'done', type = 'Story', priority = 'Medium', assignee: { displayName: string; accountId: string } | null = null) => ({
   id: key.split('-')[1],
   key,
-  fields: { summary: key, status: { name: category, statusCategory: { key: category } }, issuetype: { name: type }, priority: { name: priority }, assignee: null, updated: '' },
+  fields: { summary: key, status: { name: category, statusCategory: { key: category } }, issuetype: { name: type }, priority: { name: priority }, assignee, updated: '' },
 });
 
 let pages: Record<string, unknown>;
@@ -80,6 +80,19 @@ it('returns clear errors for an unknown version, unknown project and bad key', a
   });
   expect(await getReleaseIssues({ projectKey: 'NOPE', versionName: 'v1' })).toMatchObject({ error: { code: 'PROJECT_NOT_FOUND' } });
   expect(await getReleaseIssues({ projectKey: '../x', versionName: 'v1' })).toMatchObject({ error: { code: 'INVALID_PROJECT_KEY' } });
+});
+
+it("links every assignee to their own account, not the caller's", async () => {
+  pages = { first: { issues: [
+    raw('READY-1', 'new', 'Bug', 'Critical', { displayName: 'Sam Lee', accountId: '712020:sam' }),
+    raw('READY-2', 'new', 'Bug', 'Highest', { displayName: 'Alex Kim', accountId: '712020:alex' }),
+  ] } };
+  const r = await computeConfidence(input, context); // context.principal is user-1
+  expect('chase' in r && r.chase).toEqual([
+    { assignee: { name: 'Sam Lee', accountId: '712020:sam', link: 'https://x/jira/people/712020%3Asam' }, issueKeys: ['READY-1'] },
+    { assignee: { name: 'Alex Kim', accountId: '712020:alex', link: 'https://x/jira/people/712020%3Aalex' }, issueKeys: ['READY-2'] },
+  ]);
+  expect(JSON.stringify(r)).not.toContain('user-1');
 });
 
 it('scores a release and lists skipped checks', async () => {
@@ -208,7 +221,7 @@ it('caches per user, never across users', async () => {
 it('cites the PR in compute-confidence findings', async () => {
   graph = { 1: [graphPr(1, 'OPEN'), graphBuild(1, 'SUCCESSFUL')] };
   expect(await computeConfidence(input, context)).toMatchObject({
-    findings: [{ id: 'done-pr-unmerged', link: 'https://github.com/o/r/pull/1', pr: { number: '1' }, build: 'passed' }],
+    findings: [{ id: 'done-pr-unmerged', link: 'https://github.com/o/r/pull/1', pr: { number: '1', title: 'PR 1', repo: 'o/r', url: 'https://github.com/o/r/pull/1' }, build: 'passed' }],
     notEvaluated: [{ id: 'not-started-near-release' }],
   });
 });
@@ -216,4 +229,39 @@ it('cites the PR in compute-confidence findings', async () => {
 it('lets a Teamwork Graph consent error through', async () => {
   requestTeamworkGraph.mockRejectedValue(Object.assign(new Error('Authentication Required'), { name: 'NEEDS_AUTHENTICATION_ERR' }));
   await expect(computeConfidence(input, context)).rejects.toThrow('Authentication Required');
+});
+
+describe('every URL in the output comes from the sources', () => {
+  // Real-looking data: two repos, a PR with no URL, and people.
+  const sources = () => {
+    pages = { first: { issues: [
+      raw('READY-5', 'done', 'Story', 'Medium', { displayName: 'Sam Lee', accountId: '712020:sam' }),
+      raw('READY-8', 'done', 'Story', 'Medium', { displayName: 'Alex Kim', accountId: '712020:alex' }),
+      raw('READY-9', 'done', 'Story', 'Medium', null),
+      raw('READY-19', 'indeterminate', 'Bug', 'Critical', null),
+    ] } };
+    graph = {
+      5: [{ ...graphPr(1, 'OPEN'), url: 'https://github.com/bilalnadeem614/nimbus-checkout/pull/1' }, graphBuild(1, 'SUCCESSFUL')],
+      8: [{ ...graphPr(4, 'MERGED'), url: 'https://github.com/bilalnadeem614/nimbus-checkout/pull/4' }, graphBuild(2, 'SUCCESSFUL')],
+      19: [{ ...graphPr(10, 'OPEN'), url: null }, graphBuild(3, 'FAILED')],
+    };
+    signals['development[pullrequests].all'] = ['READY-5', 'READY-8', 'READY-19'];
+    relatedWork = { status: 200, body: [] };
+  };
+  // Jira links are built from Jira's own base URL. Everything else must appear verbatim in a Teamwork Graph reply.
+  const fromSources = (url: string) =>
+    url.startsWith('https://x/') || JSON.stringify(Object.values(graph)).includes(`"${url}"`);
+  const urls = (value: unknown): string[] => JSON.stringify(value).match(/https?:\/\/[^"\s)]+/g) ?? [];
+
+  it.each([
+    ['compute-confidence', () => computeConfidence(input, context)],
+    ['get-dev-context', () => getDevContext(input, context)],
+  ])('%s', async (_name, call) => {
+    sources();
+    const out = await call();
+    expect(urls(out).length).toBeGreaterThan(5);
+    expect(urls(out).filter((u) => !fromSources(u))).toEqual([]);
+    expect(JSON.stringify(out)).toContain('bilalnadeem614/nimbus-checkout');
+    expect(JSON.stringify(out)).not.toContain('/pull/10'); // The PR whose URL Teamwork Graph didn't give.
+  });
 });

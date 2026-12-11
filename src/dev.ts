@@ -1,4 +1,4 @@
-import api, { getAppContext } from '@forge/api';
+import api, { getAppContext, route } from '@forge/api';
 import type { BuildStatus, DevContext, PullRequest, ReleaseIssue } from './engine/types';
 import { fetchDevSignals, type DevSignals } from './jira';
 
@@ -69,6 +69,8 @@ const cache = new Map<string, { at: number; data: GraphData }>();
 export const clearDevCache = () => cache.clear();
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Readable / listed items, for the logs. */
+const tally = (c: Connection | null | undefined) => (c ? `${nodes(c).length}/${c.edges?.length ?? 0}` : 'none');
 const isDevelopment = () => getAppContext().environmentType.toUpperCase() === 'DEVELOPMENT';
 
 async function within<T>(work: Promise<T>, ms: number): Promise<T> {
@@ -103,7 +105,7 @@ async function fetchPage(id: string, after: string | null, deadline: number) {
       if (isDevelopment()) {
         // Data first: the errors repeat a long message per null node and would push it past the cut.
         const kinds = [...new Set(body.errors?.map((e) => e.extensions?.classification ?? e.message))];
-        console.log(`teamwork-graph ${res.status} ${id} errors=${body.errors?.length ?? 0} ${JSON.stringify(kinds)} ${JSON.stringify(body.data ?? null).slice(0, 3000)}`);
+        console.log(`teamwork-graph ${res.status} ${id} prs=${tally(body.data?.prs)} artifacts=${tally(body.data?.artifacts)} errors=${body.errors?.length ?? 0} ${JSON.stringify(kinds)} ${JSON.stringify(body.data ?? null).slice(0, 3000)}`);
       }
       // Failures can arrive as HTTP 200, so each field is checked on its own.
       if (res.ok) page = { prs: firstPage ? usable(body, 'prs') : null, artifacts: usable(body, 'artifacts') };
@@ -167,12 +169,15 @@ function pullRequests(artifacts: Artifact[]): PullRequest[] {
   const byUrl = new Map<string, PullRequest>(); // The same PR can arrive through two integrations.
   for (const a of artifacts) {
     if (a.__typename !== 'ExternalPullRequest') continue;
-    const url = a.url ?? '';
-    const number = /\/(?:pull|pull-requests|merge_requests)\/(\d+)/.exec(url)?.[1] ?? a.displayId?.replace(/^\D+/, '') ?? '';
-    byUrl.set(url || `${a.displayId}`, {
+    const url = a.url || null;
+    // Read from the source's own URL, never assembled, so there is nothing to guess.
+    const parts = url ? /^https?:\/\/[^/]+\/(.+?)\/(?:pull|pull-requests|merge_requests)\/(\d+)/.exec(url) : null;
+    const number = parts?.[2] ?? a.displayId?.replace(/^\D+/, '') ?? '';
+    byUrl.set(url ?? `${a.displayId}|${a.title}`, {
       number: number || null,
       title: a.title ?? '',
       url,
+      repo: parts?.[1].replace(/\/-$/, '') ?? null,
       state: PR_STATES[a.status ?? ''] ?? 'unknown',
       approvals: a.reviewers ? a.reviewers.filter((r) => r?.approvalStatus === 'APPROVED').length : null,
       filesChanged: null, // Teamwork Graph has no file count for PRs or commits.
@@ -259,6 +264,27 @@ export function combine(
   return dev;
 }
 
+/**
+ * Development only: repeats one query as the app, to tell a user permission problem from missing data.
+ * Only logged. Results always come from asUser, so nobody sees code data they have no access to.
+ */
+async function logAsApp(issueId: string, cloudId: string, deadline: number): Promise<void> {
+  const id = `ari:cloud:jira:${cloudId}:issue/${issueId}`;
+  try {
+    const request = api.asApp().requestAtlassian(route`/graphql/twg`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Query-Context': `ari:cloud:jira::site/${cloudId}` },
+      body: JSON.stringify({ query: QUERY, variables: { id, after: null, firstPage: true }, operationName: OPERATION }),
+    });
+    const res = await within(request, deadline - Date.now());
+    const raw = await res.text();
+    const body = JSON.parse(raw) as GraphResponse;
+    console.log(`teamwork-graph-as-app ${res.status} ${id} prs=${tally(body.data?.prs)} artifacts=${tally(body.data?.artifacts)} error=${body.errors?.[0]?.message?.slice(0, 200) ?? 'none'}`);
+  } catch (e) {
+    console.log(`teamwork-graph-as-app failed ${id}: ${e instanceof Error ? e.message.slice(0, 300) : String(e)}`);
+  }
+}
+
 export async function fetchDevContext(issues: ReleaseIssue[], versionId: string, caller: Caller): Promise<Record<string, DevContext>> {
   const started = Date.now();
   const deadline = started + BUDGET_MS;
@@ -272,6 +298,8 @@ export async function fetchDevContext(issues: ReleaseIssue[], versionId: string,
   };
   const [signals] = await Promise.all([fetchDevSignals(versionId), ...Array.from({ length: CONCURRENCY }, worker)]);
   const dev = combine(issues, graph, signals);
+  const hidden = issues.find((i) => signals.code?.has(i.key) && !graph[i.key]?.prsComplete) ?? issues.find((i) => signals.code?.has(i.key) && !dev[i.key]?.pullRequests.length);
+  if (hidden && caller.cloudId && isDevelopment()) await logAsApp(hidden.id, caller.cloudId, Math.min(deadline, Date.now() + 3000));
   const count = (source: DevContext['source']) => Object.values(dev).filter((d) => d.source === source).length;
   console.log(
     `dev-context ms=${Date.now() - started} graph=${count('teamwork-graph')} jira=${count('jira-dev-jql')} unknown=${issues.length - Object.keys(dev).length} prs=${Object.values(dev).reduce((n, d) => n + d.pullRequests.length, 0)}`,

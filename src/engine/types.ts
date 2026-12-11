@@ -18,14 +18,31 @@ export interface Finding {
   detail: string;
   link: string;
   deduction: number;
-  pr?: Pick<PullRequest, 'number' | 'url' | 'state'>;
+  pr?: Pick<PullRequest, 'number' | 'title' | 'url' | 'repo' | 'state'>;
   build?: BuildStatus;
 }
 
+/** One line per check that couldn't run. issueKeys lists the issues it couldn't run for. */
 export interface NotEvaluated {
   id: RuleId;
   title: string;
   reason: string;
+  /** Ready to show, for example "PR approvals: not available from Teamwork Graph for this user (10 issues with PRs)". */
+  summary: string;
+  issueKeys: string[];
+}
+
+export interface Person {
+  name: string;
+  accountId: string;
+  /** Jira profile page. */
+  link: string;
+}
+
+/** Someone to chase, with the issues in the findings that they're assigned. */
+export interface Chase {
+  assignee: Person | null; // null = these issues are unassigned
+  issueKeys: string[];
 }
 
 export type Verdict = 'Go' | 'Caution' | 'No-go';
@@ -43,6 +60,7 @@ export interface ConfidenceResult {
   gates: Gate[];
   findings: Finding[];
   notEvaluated: NotEvaluated[];
+  chase: Chase[];
 }
 
 export interface ReleaseIssue {
@@ -53,7 +71,7 @@ export interface ReleaseIssue {
   statusCategory: 'To Do' | 'In Progress' | 'Done';
   type: string;
   priority: string | null;
-  assignee: string | null;
+  assignee: Person | null;
   updated: string;
   link: string;
 }
@@ -70,7 +88,10 @@ export type BuildStatus = 'passed' | 'failed' | 'pending' | 'unknown';
 export interface PullRequest {
   number: string | null;
   title: string;
-  url: string;
+  /** Exactly as the source gave it. null = the source gave none, so there is nothing to link. */
+  url: string | null;
+  /** owner/name, read from the URL. */
+  repo: string | null;
   state: 'open' | 'draft' | 'merged' | 'declined' | 'unknown';
   approvals: number | null; // null = the source doesn't say
   filesChanged: number | null; // null = the source doesn't say
