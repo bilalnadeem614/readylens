@@ -2,6 +2,7 @@ modules:
   rovo:agent:
     - key: readylens-agent
       name: ReadyLens
+      icon: resource:icons;readylens-icon.svg
       description: Checks whether a Jira release (fix version) is really ready to
         ship, and explains the risks.
       prompt: resource:agent-prompt;agent-prompt.md
@@ -39,6 +40,7 @@ modules:
         function: page-resolver-fn
       render: native
       title: ReadyLens
+      icon: resource:icons;readylens-icon.svg
   action:
     - key: compute-confidence
       name: Compute release confidence
@@ -135,6 +137,8 @@ modules:
 resources:
   - key: agent-prompt
     path: resources/prompts
+  - key: icons
+    path: resources/icons
   - key: project-page
     path: src/frontend/index.tsx
 app:

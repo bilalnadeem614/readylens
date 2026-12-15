@@ -334,6 +334,39 @@ describe('whole releases', () => {
     ]);
   });
 
+  const late = (n: number, status: string, category: ReleaseIssue['statusCategory']) =>
+    [n, dev({ hasCode: false, pullRequests: [], latestBuild: 'unknown' }), open({ status, statusCategory: category })] as (typeof demo)[number];
+  const lateWork = [late(15, 'In Progress', 'In Progress'), late(16, 'To Do', 'To Do'), late(17, 'To Do', 'To Do'), late(20, 'To Do', 'To Do')];
+  const steps = (r: ReturnType<typeof run>) => r.pathToGo.map((s) => `${s.fix} → ${s.scoreAfter} (${s.verdictAfter})`);
+
+  it('moves unfinished work to the next version as one step, as soon as that is the biggest win', () => {
+    const rows = [...demo.filter(([n]) => n !== 19 && n !== 15), ...lateWork];
+    const input = { ...release(rows), hasReleaseDocs: false, version: releaseOn('2026-12-11') };
+    expect(steps(run({ ...input, laterVersion: 'v2.5' }))).toEqual([
+      'Move unfinished work to v2.5: READY-15, READY-16, READY-17, READY-20 → 42 (No-go)',
+      'READY-10: get the build passing; get PR #5 reviewed → 64 (Caution)',
+      'READY-5: merge PR #1, or reopen the issue → 79 (Caution)',
+      'READY-8: get PR #4 reviewed → 87 (Go)',
+    ]);
+    // Without a later version, it still suggests moving the work out.
+    expect(run(input).pathToGo[0].fix).toBe('Move unfinished work to a later release: READY-15, READY-16, READY-17, READY-20');
+  });
+
+  it('keeps the critical-bug step first, then the move step when it recovers the most', () => {
+    const rows = [...demo.filter(([n]) => n !== 15), ...lateWork];
+    const r = run({ ...release(rows), hasReleaseDocs: false, version: releaseOn('2026-12-11'), laterVersion: 'v2.5' });
+    expect(r.pathToGo[0]).toMatchObject({ issueKeys: ['READY-19'], verdictAfter: 'No-go' });
+    expect(r.pathToGo[1].fix).toBe('Move unfinished work to v2.5: READY-15, READY-16, READY-17, READY-20');
+    expect(r.pathToGo[1].issueKeys).not.toContain('READY-19');
+    expect(r.pathToGo.at(-1)!.verdictAfter).toBe('Go');
+  });
+
+  it('keeps unfinished critical bugs in the gate step, not the move step', () => {
+    const r = run({ ...release(demo), hasReleaseDocs: false, version: releaseOn('2026-12-11'), laterVersion: 'v2.5' });
+    expect(r.pathToGo[0].issueKeys).toEqual(['READY-19']);
+    expect(r.pathToGo.at(-1)!.issueKeys).not.toContain('READY-19');
+  });
+
   it('has no path when the release is already Go', () => {
     expect(run({ ...release(demo.filter(([n]) => [6, 7].includes(n))), hasReleaseDocs: false }).pathToGo).toEqual([]);
   });
@@ -371,5 +404,17 @@ describe('summary for MCP clients', async () => {
     expect(nextVersion([v('a', '2026-10-01'), v('b', '2026-12-11'), v('c', null)], now)?.name).toBe('b');
     expect(nextVersion([v('a', '2026-10-01'), v('c', null)], now)?.name).toBe('a');
     expect(nextVersion([], now)).toBeUndefined();
+  });
+});
+
+describe('the version to move unfinished work to', async () => {
+  const { laterVersionOf } = await import('../jira');
+  const v = (id: string, name: string, releaseDate?: string, o: { released?: boolean; archived?: boolean } = {}) => ({ id, name, projectId: 1, releaseDate, ...o });
+  it('is the first unreleased version dated after this one', () => {
+    const current = v('1', 'v2.4', '2026-12-15');
+    const all = [current, v('2', 'v3.0', '2027-02-01'), v('3', 'v2.5', '2026-12-30'), v('4', 'v2.3', '2026-11-01'), v('5', 'v2.4.1', '2026-12-20', { released: true }), v('6', 'later')];
+    expect(laterVersionOf(current, all)).toBe('v2.5');
+    expect(laterVersionOf(current, [current])).toBeNull();
+    expect(laterVersionOf(v('1', 'x'), all)).toBeNull();
   });
 });

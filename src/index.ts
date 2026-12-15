@@ -39,13 +39,13 @@ export async function relayErrors<T>(run: () => Promise<T>) {
 /** The release, its dev data and the engine's verdict. Shared by the Rovo action, the project page and the report. */
 export async function assess(projectKeyInput: string | undefined, versionName: string | undefined, caller: Caller) {
   const started = Date.now();
-  const { projectKey, version, versionId, issues, note } = await fetchRelease(projectKeyInput, versionName);
+  const { projectKey, version, versionId, issues, note, laterVersion } = await fetchRelease(projectKeyInput, versionName);
   if (issues.length === 0) {
     // An empty release would otherwise score close to 100.
     throw new UserFacingError('EMPTY_RELEASE', `Version "${version.name}" has no issues that you can view, so there is nothing to score.`);
   }
   const [dev, docs] = await Promise.all([fetchDevContext(issues, versionId, caller), hasReleaseDocs(versionId)]);
-  const result = evaluateRelease({ version, issues, dev, hasReleaseDocs: docs, now: new Date() });
+  const result = evaluateRelease({ version, issues, dev, hasReleaseDocs: docs, now: new Date(), laterVersion });
   console.log(`compute-confidence total=${Date.now() - started}ms issues=${issues.length} score=${result.score} verdict=${result.verdict} findings=${result.findings.length}`);
   if (getAppContext().environmentType.toUpperCase() === 'DEVELOPMENT') console.log(`compute-confidence result ${JSON.stringify(result)}`);
   return { projectKey, version, note, issues, dev, result, notes: draftReleaseNotes(issues, dev) };

@@ -146,4 +146,6 @@ export interface EngineInput {
   /** Is a release notes or docs page linked to the version? null = could not check. */
   hasReleaseDocs: boolean | null;
   now: Date;
+  /** The next unreleased version after this one, to suggest moving unfinished work to. null = none. */
+  laterVersion?: string | null;
 }

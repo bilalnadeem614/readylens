@@ -223,7 +223,7 @@ function Report({ data, retryIn }: { data: Readiness; retryIn: number | null }) 
           <List type="ordered">
             {result.pathToGo.map((s) => (
               <ListItem key={s.fix}>
-                <Text>{`${s.fix}: ${s.scoreAfter}/100 (${s.verdictAfter})`}</Text>
+                <Text>{`${s.fix} → ${s.scoreAfter}/100 (${s.verdictAfter})`}</Text>
               </ListItem>
             ))}
           </List>

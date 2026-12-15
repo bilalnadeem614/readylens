@@ -280,15 +280,23 @@ function describeFix(keys: string[], group: Finding[], gate: boolean): string {
  * Greedy: each step takes the fix that leaves the best verdict, then the best score. Fixing an issue removes all
  * of its findings. The critical bugs are one step, because the gate only clears when all of them are fixed.
  */
-function toPathToGo(findings: Finding[], gates: Gate[]): Step[] {
+function toPathToGo(findings: Finding[], gates: Gate[], issues: ReleaseIssue[], laterVersion: string | null): Step[] {
   const gated = new Set(gates.flatMap((g) => g.issueKeys));
   const groups = byGroup(findings);
-  const candidates: { keys: string[]; group: Finding[]; gate: boolean }[] = [];
+  // Unfinished work can't be "fixed" before the release, only finished or moved, so it is one step for all of it.
+  const unfinished = new Set(issues.filter((i) => i.statusCategory !== 'Done' && !gated.has(i.key) && groups.has(i.key)).map((i) => i.key));
+  const candidates: { keys: string[]; group: Finding[]; gate: boolean; fix?: string }[] = [];
   if (gated.size) {
     candidates.push({ keys: [...gated], group: [...gated].flatMap((k) => groups.get(k) ?? []), gate: true });
   }
   for (const [key, group] of groups) {
-    if (!gated.has(key)) candidates.push({ keys: key === VERSION ? [] : [key], group, gate: false });
+    if (!gated.has(key) && !unfinished.has(key)) candidates.push({ keys: key === VERSION ? [] : [key], group, gate: false });
+  }
+  const toMove = issues.map((i) => i.key).filter((k) => unfinished.has(k));
+  if (toMove.length) {
+    // A suggestion only: ReadyLens never changes Jira.
+    const fix = `Move unfinished work to ${laterVersion ?? 'a later release'}: ${toMove.join(', ')}`;
+    candidates.push({ keys: toMove, group: toMove.flatMap((k) => groups.get(k) ?? []), gate: false, fix });
   }
 
   const steps: Step[] = [];
@@ -301,14 +309,17 @@ function toPathToGo(findings: Finding[], gates: Gate[]): Step[] {
       const verdictAfter: Verdict = gateOpen && !c.gate ? 'No-go' : verdictFor(scoreAfter);
       return { c, left, scoreAfter, verdictAfter };
     });
-    const best = outcomes.reduce((a, b) =>
+    // The gate step always comes first: nothing else matters while it is open.
+    const gateStep = gateOpen ? outcomes.find((o) => o.c.gate) : undefined;
+    const best = gateStep ?? outcomes.reduce((a, b) =>
       (VERDICT_RANK[b.verdictAfter] - VERDICT_RANK[a.verdictAfter] || b.scoreAfter - a.scoreAfter || points(b.c.group) - points(a.c.group)) > 0 ? b : a,
     );
-    steps.push({ issueKeys: best.c.keys, fix: describeFix(best.c.keys, best.c.group, best.c.gate), scoreAfter: best.scoreAfter, verdictAfter: best.verdictAfter });
+    steps.push({ issueKeys: best.c.keys, fix: best.c.fix ?? describeFix(best.c.keys, best.c.group, best.c.gate), scoreAfter: best.scoreAfter, verdictAfter: best.verdictAfter });
     remaining = best.left;
     if (best.c.gate) gateOpen = false;
     candidates.splice(candidates.indexOf(best.c), 1);
   }
+
   return steps;
 }
 
@@ -332,7 +343,7 @@ function whoToChase(risks: Risk[]): Chase[] {
   return [...groups.values()].sort((a, b) => b.points - a.points || b.issueKeys.length - a.issueKeys.length);
 }
 
-export function evaluateRelease({ version, issues, dev, hasReleaseDocs, now }: EngineInput): ConfidenceResult {
+export function evaluateRelease({ version, issues, dev, hasReleaseDocs, now, laterVersion = null }: EngineInput): ConfidenceResult {
   const all: Finding[] = [];
   const skips: NotEvaluated[] = [];
   const daysLeft = version.releaseDate ? daysUntil(version.releaseDate, now) : null;
@@ -379,5 +390,5 @@ export function evaluateRelease({ version, issues, dev, hasReleaseDocs, now }: E
   const gates = checkGates(issues);
   const verdict = gates.length ? 'No-go' : verdictFor(score);
   const risks = toRisks(findings, issues);
-  return { score, verdict, gates, findings, notEvaluated, chase: whoToChase(risks), risks, pathToGo: toPathToGo(findings, gates) };
+  return { score, verdict, gates, findings, notEvaluated, chase: whoToChase(risks), risks, pathToGo: toPathToGo(findings, gates, issues, laterVersion) };
 }

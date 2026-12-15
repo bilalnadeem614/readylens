@@ -2,7 +2,6 @@ import type { ConfidenceResult, ReleaseVersion, Verdict } from './types';
 
 const EMOJI: Record<Verdict, string> = { Go: '🟢', Caution: '🟡', 'No-go': '🔴' };
 const MAX_RISKS = 7;
-const MAX_STEPS = 3;
 
 /** True when some checks were skipped and no gate already decided the verdict. */
 export const isProvisional = (result: ConfidenceResult) => result.notEvaluated.length > 0 && result.gates.length === 0;
@@ -27,7 +26,7 @@ export function buildSummary(result: ConfidenceResult, version: ReleaseVersion):
   const risks = result.risks.slice(0, MAX_RISKS).map((r) => r.line);
   if (result.risks.length > MAX_RISKS) risks.push(`and ${result.risks.length - MAX_RISKS} more`);
   section('Top risks', risks.length ? risks : ['The checks that ran found no risks.']);
-  section('Path to Go', result.pathToGo.slice(0, MAX_STEPS).map((s) => `${s.fix}: ${s.scoreAfter}/100 (${s.verdictAfter})`));
+  section('Path to Go', result.pathToGo.map((s) => `${s.fix} → ${s.scoreAfter}/100 (${s.verdictAfter})`));
   section('Who to chase', result.chase.map((c) => c.line));
   section('Not checked', result.notEvaluated.map((n) => n.summary));
   return out.join('\n');

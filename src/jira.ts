@@ -17,6 +17,8 @@ export interface Release {
   version: ReleaseVersion;
   versionId: string;
   issues: ReleaseIssue[];
+  /** The next unreleased version after this one, by release date. null = none. */
+  laterVersion: string | null;
   /** Set when no version was named and the next one was picked, for example "No version given, so used v2.4…". */
   note: string | null;
 }
@@ -103,12 +105,21 @@ export function nextVersion<T extends { releaseDate: string | null }>(versions: 
   return versions.find((v) => v.releaseDate && v.releaseDate >= today) ?? versions[0];
 }
 
-async function findVersion(projectKey: string, versionName: string): Promise<JiraVersion> {
+/** The first unreleased version dated after this one. */
+export function laterVersionOf(current: JiraVersion, versions: JiraVersion[]): string | null {
+  if (!current.releaseDate) return null;
+  const after = versions
+    .filter((v) => v.id !== current.id && !v.released && !v.archived && v.releaseDate && v.releaseDate > current.releaseDate!)
+    .sort((a, b) => a.releaseDate!.localeCompare(b.releaseDate!));
+  return after[0]?.name ?? null;
+}
+
+async function findVersion(projectKey: string, versionName: string): Promise<{ version: JiraVersion; versions: JiraVersion[] }> {
   const versions = await projectVersions(projectKey);
   const match =
     versions.find((v) => v.name === versionName) ??
     versions.find((v) => v.name.trim().toLowerCase() === versionName.toLowerCase());
-  if (match) return match;
+  if (match) return { version: match, versions };
 
   const names = versions.filter((v) => !v.archived).map((v) => v.name);
   const available = names.length ? `Available versions: ${names.slice(-10).join(', ')}.` : 'The project has no active versions.';
@@ -146,7 +157,7 @@ export async function fetchRelease(projectKeyInput?: string, versionNameInput?: 
     note = `No version was given, so ReadyLens used the next unreleased version, ${next.name}${next.releaseDate ? ` (release date ${next.releaseDate})` : ''}.`;
   }
 
-  const version = await findVersion(projectKey, versionName);
+  const { version, versions } = await findVersion(projectKey, versionName);
   const [rawIssues, server] = await Promise.all([
     // Numeric IDs taken from Jira's own response, so no user text ends up in the JQL.
     search(`project = ${version.projectId} AND fixVersion = ${version.id} ORDER BY key ASC`, FIELDS),
@@ -156,6 +167,7 @@ export async function fetchRelease(projectKeyInput?: string, versionNameInput?: 
   return {
     projectKey,
     note,
+    laterVersion: laterVersionOf(version, versions),
     versionId: version.id,
     version: {
       name: version.name,

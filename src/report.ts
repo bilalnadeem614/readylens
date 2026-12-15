@@ -64,7 +64,7 @@ export function buildReport({ projectKey, version, issues, result, notes, now }:
   }
 
   if (result.pathToGo.length) {
-    parts.push(section('Path to Go', list('ol', result.pathToGo.map((s) => `${esc(s.fix)}: ${s.scoreAfter}/100 (${esc(s.verdictAfter)})`))));
+    parts.push(section('Path to Go', list('ol', result.pathToGo.map((s) => `${esc(s.fix)} → ${s.scoreAfter}/100 (${esc(s.verdictAfter)})`))));
   }
   if (result.chase.length) {
     const people = result.chase.map((c) => `${c.assignee ? a(c.assignee.link, c.assignee.name) : 'Unassigned (needs an owner)'}: ${esc(c.issueKeys.join(', '))}`);
