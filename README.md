@@ -2,6 +2,16 @@
 
 > Jira says Done. ReadyLens checks if it really is.
 
+## Links
+
+- Demo video: https://youtu.be/pH80F4v1l_k
+- [Install ReadyLens](https://developer.atlassian.com/console/install/ef48e616-a8d1-4cf2-83b6-c42f0cfd1be2?signature=AYABeF5VUEpRm4m9wBydHcs%2FZCUAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBVqEIVraB%2BPAUzb0i5D3x0wAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDNkEAfABQeSTQZqR3QIBEIA7Sg75AA6fNQDR0K8jpNDrGGwkFWc0EYEK%2Ft1vnLy1R7JIZprao9On0W7SVfbYoZRx8Sxj7GBayceC1icAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgGPluEMs%2FN%2F8xsjnGQannc0AAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMDN8kmII6iEHs%2F55AAgEQgDsGnS6Ie5g4dGIMmOo5WmG43ApAtP1GZOwWuNPfx3M34afXhYEzrI%2FXBSb3bL3yNeU4sKPSkGPth5u%2BVgAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAWc86Remlh7yjcKMAaTZPbkAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAxjMbiofCbZkuwHMnQCARCAO3WoOF7cDDQlrYUJaHjXgaCwGio%2Fs82FuXGuYr8YZbhDFYvT1MPPhKFAqKxVGxhWeMAa6rJdn5ubfr1%2FAgAAAAAMAAAQAAAAAAAAAAAAAAAAAHmCdjT6oy9Y9uIZiMPkD3r%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADIhZk7VGd0kYI8vkfU5KQen7DtdIq5Ma9WiPCcGbBdXtBUbp57BGa8fWrVdCu636d9GNMqqSx4gIggSfTrtze3lrhU%3D&product=jira&product=confluence) (Jira + Confluence, for judges)
+- Source code: https://github.com/bilalnadeem614/readylens
+- Demo data repo: https://github.com/bilalnadeem614/nimbus-checkout
+- Codegeist 2026 entry: Apps for Software Teams, bonus prize Best app with Atlassian MCP
+
+Production runs v2.4.0. The install link installs ReadyLens for Jira and Confluence as one installation.
+
 ReadyLens answers one question before you ship: **is this Jira release (fix version) really ready?**
 It reads the release's issues and the code behind them (pull requests, reviews and builds from GitHub or Bitbucket, via Teamwork Graph), runs fixed risk checks, and gives you:
 
@@ -34,7 +44,9 @@ Codegeist 2026 entry. Built on Forge, runs on Atlassian (no external egress).
 
 ## Install
 
-**From the installation link** (judges): open the link from the Devpost submission, choose your site and install in **Jira**. To publish reports, also connect **Confluence** (Atlassian Administration → Connected apps → ReadyLens). It shares the same installation.
+Judges need a Rovo-enabled Atlassian Cloud site (a forge site provision site works) and site admin rights.
+
+**From the installation link** (judges): open [Install ReadyLens](#links) above, choose your site and install in **Jira**. To publish reports, also connect **Confluence** (Atlassian Administration → Connected apps → ReadyLens). It shares the same installation.
 
 **From source:**
 ```sh
@@ -109,7 +121,7 @@ All calls run **as the user** (`asUser`), so ReadyLens only sees what that perso
 ## Development
 
 ```sh
-npm test            # vitest: engine, actions, resolver, report
+npm test            # vitest, 82 tests: engine, actions, resolver, report
 npm run lint        # eslint + tsc
 forge lint
 forge deploy -e development
@@ -128,5 +140,5 @@ src/jira.ts                          Jira REST, as the user
 src/dev.ts                           Teamwork Graph, with Jira's development JQL as fallback
 src/confluence.ts                    Confluence REST v2: spaces, create/update page
 src/report.ts                        Confluence report (storage format)
-src/engine/                          Pure rule engine, release notes and summary, unit tested
+src/engine/                          Pure rule engine (rules, types), release notes and summary, unit tested
 ```
